@@ -421,16 +421,18 @@ class NDataHandler(StorageHandler.StorageHandler):
     def get_extension(self) -> str:
         return ".ndata"
 
-    def write_data(self, data: _NDArray, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:
+    def write_data(self, data: StorageHandler.StoredData, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:
         """
             Write data to the ndata file specified by reference.
 
-            :param data: the numpy array data to write
+            :param data: the data to write, as a numpy array or a data handle
             :param file_datetime: the datetime for the file
         """
         with self.__lock:
             assert data is not None
-            self.__write_data(data, file_datetime)
+            # the zip writer reads the data twice, once to save it and once for its checksum, so a data handle is read
+            # into an array here, once.
+            self.__write_data(numpy.asarray(data), file_datetime)
             data_files_logger.debug("data written: %s, file type ndata, shape %s, dtype %s", self.__file_path, data.shape, data.dtype)
 
     def reserve_data(self, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:

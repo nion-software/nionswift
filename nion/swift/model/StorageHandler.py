@@ -10,10 +10,14 @@ import numpy
 import numpy.typing
 
 from nion.data import DataAndMetadata
+from nion.swift.model import DataHandle
 
 
 PersistentDictType = typing.Dict[str, typing.Any]
 _NDArray = numpy.typing.NDArray[typing.Any]
+
+# the data which a storage handler reads and writes: a numpy array in memory, or a data handle to data in a file.
+StoredData = _NDArray | DataHandle.DataHandle
 
 
 class StorageHandlerFactoryLike(typing.Protocol):
@@ -63,16 +67,16 @@ class StorageHandler(typing.Protocol):
         """Read and return the persistent properties from storage."""
         ...
 
-    def read_data(self) -> typing.Optional[_NDArray]:
-        """Read and return the data array from storage, or None if not available."""
+    def read_data(self) -> StoredData | None:
+        """Read and return the data array, or a data handle to it, from storage, or None if not available."""
         ...
 
     def write_properties(self, properties: PersistentDictType, file_datetime: datetime.datetime) -> None:
         """Write the given properties to storage with the specified file datetime."""
         ...
 
-    def write_data(self, data: _NDArray, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:
-        """Write the given data array and descriptor to storage with the specified file datetime."""
+    def write_data(self, data: StoredData, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:
+        """Write the given data, an array or a data handle, and its descriptor to storage with the specified file datetime."""
         ...
 
     def reserve_data(self, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:
