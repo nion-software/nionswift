@@ -118,11 +118,18 @@ _HDF5FilePointer = typing.Any
 
 
 class HDF5FileEntry:
+    """An HDF5 file at a path, opened when first used.
+
+    Each handler opens its own file, so closing it affects only that handler's data. The file may be opened again after
+    it is closed. The count of open files is kept for detecting unclosed files in tests.
+    """
+    _open_count = 0
+    __open_count_lock = threading.Lock()
+
     def __init__(self, path: pathlib.Path) -> None:
         self.__lock = threading.RLock()
         self.__path = path
         self.__fp: typing.Optional[_HDF5FilePointer] = None
-        self._count = 0
 
     @property
     def fp(self) -> _HDF5FilePointer:
@@ -136,59 +143,28 @@ class HDF5FileEntry:
             if not self.__fp:
                 self.__path.parent.mkdir(parents=True, exist_ok=True)
                 self.__fp = h5py.File(self.__path, "a")
+                with HDF5FileEntry.__open_count_lock:
+                    HDF5FileEntry._open_count += 1
 
     def close(self) -> None:
         with self.__lock:
             if self.__fp:
                 self.__fp.close()
+                with HDF5FileEntry.__open_count_lock:
+                    HDF5FileEntry._open_count -= 1
             self.__fp = None
 
-
-class HDF5FileManager:
-    def __init__(self) -> None:
-        self.__file_entries: typing.Dict[pathlib.Path, HDF5FileEntry] = dict()
-        self.__lock = threading.RLock()
-
-    def _clear(self) -> None:
-        # for tests only
-        self.__file_entries.clear()
-
-    @property
-    def _open_count(self) -> int:
-        return len(self.__file_entries.items())
-
-    def open(self, path: pathlib.Path) -> HDF5FileEntry:
-        with self.__lock:
-            if not path in self.__file_entries:
-                self.__file_entries[path] = HDF5FileEntry(path)
-            self.__file_entries[path]._count += 1
-            return self.__file_entries[path]
-
-    def close(self, path: pathlib.Path) -> None:
-        with self.__lock:
-            self.__file_entries[path]._count -= 1
-            if self.__file_entries[path]._count == 0:
-                self.__file_entries.pop(path).close()
-
-    def force_close(self, path: pathlib.Path) -> None:
-        with self.__lock:
-            if path in self.__file_entries:
-                self.__file_entries[path].close()
-
-
-_file_manager = HDF5FileManager()
 
 
 class HDF5Handler(StorageHandler.StorageHandler):
     count = 0  # useful for detecting leaks in tests
-    open = 0  # useful for detecting unclosed files
 
     def __init__(self, file_path: typing.Union[str, pathlib.Path]) -> None:
         self.__file_path = str(file_path)
         self.__lock = threading.RLock()
-        self.__file = _file_manager.open(pathlib.Path(self.__file_path))
+        self.__file = HDF5FileEntry(pathlib.Path(self.__file_path))
         self.__dataset: typing.Any = None
-        # a weak reference to the data handle which read_data hands out for the current dataset. every reader gets the
+        # a weak reference to the data handle which read_data returns for the current dataset. every reader gets the
         # same handle while one of them holds it, and the reference alone doesn't keep it alive.
         self.__data_handle_ref: weakref.ReferenceType[DataHandle.DataHandle] | None = None
         self._write_count = 0
@@ -196,8 +172,8 @@ class HDF5Handler(StorageHandler.StorageHandler):
 
     def close(self) -> None:
         HDF5Handler.count -= 1
-        self.__close_fp()
-        _file_manager.close(pathlib.Path(self.__file_path))
+        with self.__lock:
+            self.__release_file()
 
     @property
     def factory(self) -> StorageHandler.StorageHandlerFactoryLike:
@@ -207,11 +183,10 @@ class HDF5Handler(StorageHandler.StorageHandler):
     def storage_handler_type(self) -> str:
         return "hdf5"
 
-    # called before the file is moved; close but don't count.
+    # called before the file is moved; give up the current file.
     def prepare_move(self) -> None:
         with self.__lock:
-            self.__close_fp()
-            _file_manager.force_close(pathlib.Path(self.__file_path))
+            self.__release_file()
 
     @property
     def reference(self) -> str:
@@ -269,7 +244,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 if self.__dataset.shape != data.shape or self.__dataset.dtype != data.dtype:
                     # case 2
                     json_properties = self.__dataset.attrs.get("properties", "")
-                    self.__close_fp()
+                    self.__release_file()
                     os.remove(self.__file_path)
                     data_files_logger.debug("data file deleted: %s, file type HDF5, reason data of another shape or dtype written", self.__file_path)
                     chunks = get_write_chunk_shape_for_data(data.shape, data.dtype, data_descriptor)
@@ -297,7 +272,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 if self.__dataset is None:
                     self.__dataset = self.__file.fp["data"]
                 json_properties = self.__dataset.attrs.get("properties", "")
-                self.__close_fp()
+                self.__release_file()
                 os.remove(self.__file_path)
                 data_files_logger.debug("data file deleted: %s, file type HDF5, reason data reserved", self.__file_path)
                 self.__file.open()
@@ -335,14 +310,14 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 self.__data_handle_ref = weakref.ref(data_handle)
             return data_handle
 
-    # return the data handle which read_data hands out for the current dataset, or None once nobody holds it.
+    # return the data handle which read_data returns for the current dataset, or None once nobody holds it.
     def __get_data_handle(self) -> DataHandle.DataHandle | None:
         return self.__data_handle_ref() if self.__data_handle_ref else None
 
     def remove(self, trash_file_path: pathlib.Path | None = None) -> None:
         # the lock makes the move or delete wait for a read in progress on another thread.
         with self.__lock:
-            self.__close_fp()
+            self.__release_file()
             if os.path.isfile(self.__file_path):
                 if trash_file_path:
                     Utility.move_data_file_to_trash(pathlib.Path(self.__file_path), trash_file_path, reason="data item removed")
@@ -350,10 +325,13 @@ class HDF5Handler(StorageHandler.StorageHandler):
                     os.remove(self.__file_path)
                     data_files_logger.debug("data file deleted: %s, file type HDF5", self.__file_path)
 
-    def __close_fp(self) -> None:
+    # give up the current file by closing it, under the holders of its data handle, who can no longer read it. the
+    # handler continues with a new file entry at its path, opened when next used.
+    def __release_file(self) -> None:
         self.__dataset = None
         self.__data_handle_ref = None
         self.__file.close()
+        self.__file = HDF5FileEntry(pathlib.Path(self.__file_path))
 
 
 class HDF5HandlerFactory(StorageHandler.StorageHandlerFactoryLike):
