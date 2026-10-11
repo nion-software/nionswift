@@ -1069,15 +1069,10 @@ class FileProjectStorageSystem(ProjectStorageSystem):
     def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, safe: bool = False) -> None:
         assert self.__project_data_path is not None
         file_path = pathlib.Path(storage_handler.reference)
-        file_name = file_path.parts[-1]
-        trash_dir = self.__project_data_path / "trash"
-        new_file_path = trash_dir / file_name
+        trash_file_path = self.__project_data_path / "trash" / file_path.name
         storage_handler.prepare_move()  # moving files in the storage handler requires it to be closed.
-        # TODO: move this functionality to the storage handler.
-        if safe and not os.path.exists(new_file_path):
-            trash_dir.mkdir(exist_ok=True)
-            shutil.move(str(file_path), new_file_path)
-            data_files_logger.debug("data file moved: %s, to %s, reason data item removed", file_path, new_file_path)
+        if safe and file_path.exists():
+            Utility.move_data_file_to_trash(file_path, trash_file_path, reason="data item removed")
         storage_handler.remove()
 
     def _replace_storage_handler(self, storage_handler: StorageHandler.StorageHandler, storage_handler_attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandler:
