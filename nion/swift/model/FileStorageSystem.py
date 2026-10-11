@@ -16,6 +16,7 @@ import os.path
 import pathlib
 import shutil
 import threading
+import time
 import typing
 import uuid
 
@@ -51,16 +52,25 @@ _CreateStorageHandlerFn = typing.Type[StorageHandler.StorageHandler]
 # data above this many bytes is stored in HDF5, and otherwise in ndata.
 DEFAULT_LARGE_FORMAT_SIZE = 16 * 1024 * 1024
 
+# a data file whose data nobody holds closes once it has been idle for this many seconds.
+DEFAULT_IDLE_FILE_DELAY = 5.0
+
 
 @dataclasses.dataclass(frozen=True)
 class ProjectStorageSettings:
-    """How a project's file storage chooses where to store data.
+    """How a project's file storage chooses where to store data, and when it closes idle data files.
 
     The settings apply to index projects only, not to legacy folder projects or to the project an upgrade writes.
     """
 
     large_format_size: int = DEFAULT_LARGE_FORMAT_SIZE
     """The number of bytes above which data is stored in HDF5, and otherwise in ndata."""
+
+    idle_file_delay: float = DEFAULT_IDLE_FILE_DELAY
+    """The time, by the clock, after which a data file whose data nobody holds closes."""
+
+    clock: typing.Callable[[], float] = time.monotonic
+    """The clock which times idle files, returning the current time in seconds."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -648,6 +658,10 @@ class ProjectStorageSystem(PersistentStorageSystem):
             storage_adapter.close()
         self.__storage_adapter_map.clear()
 
+    def close_released_files(self) -> None:
+        """Close the data files which nobody has used for a while. Main thread only."""
+        pass
+
     @abc.abstractmethod
     def _get_storage_handler_factory(self, storage_handler_attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandlerFactoryLike: ...
 
@@ -980,13 +994,21 @@ class FileProjectStorageSystemMigrationStage(ProjectStorageSystemMigrationStage)
 
 class FileProjectStorageSystem(ProjectStorageSystem):
 
-    _file_handler_factories: typing.List[StorageHandler.StorageHandlerFactoryLike] = [NDataHandler.NDataHandlerFactory(), HDF5Handler.HDF5HandlerFactory()]
-
     def __init__(self, project_path: pathlib.Path, project_data_path: pathlib.Path | None = None, *, settings: ProjectStorageSettings | None = None) -> None:
         super().__init__()
         self.__project_path = project_path
         self.__project_data_path = project_data_path
         self.__settings = settings or ProjectStorageSettings()
+        # the idle files of this storage's handlers, closed once they have been idle for the delay.
+        self.__idle_files = StorageHandler.IdleFiles(delay=self.__settings.idle_file_delay, clock=self.__settings.clock)
+        self._file_handler_factories: list[StorageHandler.StorageHandlerFactoryLike] = [NDataHandler.NDataHandlerFactory(), HDF5Handler.HDF5HandlerFactory(self.__idle_files)]
+
+    def close(self) -> None:
+        super().close()
+        self.__idle_files.close()
+
+    def close_released_files(self) -> None:
+        self.__idle_files.close_idle_files()
 
     def normalize_project_data_path(self) -> None:
         # in order to be resilient to name changes, first make a list of folders in project_data_folders which

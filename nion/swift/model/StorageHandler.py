@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import dataclasses
 import datetime
 import pathlib
@@ -127,3 +128,82 @@ class StorageHandlerExportItem(typing.Protocol):
 
     @property
     def data_items(self) -> typing.Sequence[StorageHandlerExportDataItem]: raise NotImplementedError()
+
+
+class IdleFile(typing.Protocol):
+    """A data file which a storage handler keeps open between uses, and which IdleFiles closes once it stays idle."""
+
+    # whether the file is queued as idle. IdleFiles sets it as it queues the file and clears it on the main thread.
+    is_queued_idle: bool
+
+    @property
+    def is_open(self) -> bool: raise NotImplementedError()
+
+
+class IdleFileHandler(typing.Protocol):
+    """A storage handler whose current file IdleFiles closes once the file stays idle."""
+
+    def close_idle_file_unless_busy(self, file: IdleFile) -> bool:
+        """Close the file if it is still idle, unless the handler is in use on another thread; return False if the handler is busy.
+
+        Main thread only. It never waits for the handler.
+        """
+        raise NotImplementedError()
+
+
+class IdleFiles:
+    """Current data files of storage handlers whose data nobody holds, closed once they stay idle for the delay.
+
+    close_idle_files closes a file which has been idle for the delay, and skips a file whose handler is busy, which stays
+    idle for the next pass. The handler opens the file again when it is next used.
+
+    The delay is in the units of the clock, which returns the current time.
+    """
+
+    def __init__(self, *, delay: float, clock: typing.Callable[[], float]) -> None:
+        self.__delay = delay
+        self.__clock = clock
+        # the files queued as idle, with their handlers. files are queued from any thread; deque appends and pops are
+        # thread safe. the queue is the only path between threads; the rest of the state is confined to the main thread.
+        self.__idle_queue: collections.deque[tuple[IdleFileHandler, IdleFile]] = collections.deque()
+        # the idle files, oldest first, with their handlers and the time each was first seen idle. main thread only.
+        self.__idle_files: dict[IdleFile, tuple[IdleFileHandler, float]] = dict()
+
+    @property
+    def _idle_queue_length(self) -> int:
+        # the number of queued files not yet taken in. for testing.
+        return len(self.__idle_queue)
+
+    def queue_idle(self, handler: IdleFileHandler, file: IdleFile) -> None:
+        # may be called on any thread, including from a finalizer. a file which is still queued is not queued again, so
+        # that each file is queued at most once however often it is used.
+        if not file.is_queued_idle:
+            file.is_queued_idle = True
+            self.__idle_queue.append((handler, file))
+
+    def close_idle_files(self) -> None:
+        # main thread only. take in the queued files, then close the files idle for the delay, oldest first. a file
+        # whose handler is in use on another thread is skipped and kept, as the oldest, for the next pass.
+        now = self.__clock()
+        # take in the queued files without checking them; a file no longer idle is dropped when it comes up to close.
+        while self.__idle_queue:
+            handler, file = self.__idle_queue.popleft()
+            file.is_queued_idle = False
+            self.__idle_files.pop(file, None)
+            self.__idle_files[file] = (handler, now)
+        busy_files = dict[IdleFile, tuple[IdleFileHandler, float]]()
+        while oldest_entry := next(iter(self.__idle_files.items()), None):
+            file, idle_entry = oldest_entry
+            if now - idle_entry[1] < self.__delay:
+                break
+            self.__idle_files.pop(file)
+            if not idle_entry[0].close_idle_file_unless_busy(file):
+                busy_files[file] = idle_entry
+        # a use queues its file again as it finishes, but one which raises doesn't, so a busy file goes back for a later
+        # pass, first, as the oldest.
+        self.__idle_files = busy_files | self.__idle_files
+
+    def close(self) -> None:
+        # main thread only. the handlers close their own files.
+        self.__idle_queue.clear()
+        self.__idle_files.clear()
