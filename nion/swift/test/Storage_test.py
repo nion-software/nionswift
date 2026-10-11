@@ -1079,6 +1079,32 @@ class TestStorageClass(unittest.TestCase):
                 self.assertEqual(write_count, data_item._get_persistence_write_count())
                 self.assertTrue(numpy.array_equal(stored, data_item.data))
 
+    def test_hdf5_reserve_takes_partial_updates(self):
+        stored = numpy.random.default_rng(43).random((3, 5, 7)).astype(numpy.float32)
+        # a reserve of the stored shape keeps the file's dataset, and one of a new shape makes a new dataset.
+        for shape in ((3, 5, 7), (4, 6, 5)):
+            frame = DataAndMetadata.new_data_and_metadata(numpy.full(shape[1:], 2.0, numpy.float32))
+            data_metadata = DataAndMetadata.DataMetadata(data_shape_and_dtype=(shape, numpy.dtype(numpy.float32)), data_descriptor=DataAndMetadata.DataDescriptor(True, 0, 2))
+            expected = numpy.zeros(shape, numpy.float32)
+            expected[0:2] = 2.0
+            # a large format size of 0 stores any data in HDF5.
+            with self.subTest(shape=shape), create_temp_profile_context(large_format_size=0) as profile_context:
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    document_model.append_data_item(DataItem.DataItem(stored))
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    data_item = document_model.data_items[0]
+                    # the item's data stays loaded, as it does while the item is displayed.
+                    with data_item.data_ref():
+                        data_item.reserve_data(data_shape=shape, data_dtype=numpy.dtype(numpy.float32), data_descriptor=DataAndMetadata.DataDescriptor(True, 0, 2))
+                        for index in range(2):
+                            data_item.set_data_and_metadata_partial(data_metadata, frame, (slice(None), slice(None)), (slice(index, index + 1), slice(None), slice(None)))
+                        self.assertTrue(numpy.array_equal(expected, data_item.data))
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    self.assertTrue(numpy.array_equal(expected, document_model.data_items[0].data))
+
     def test_data_files_log_is_off_by_default_and_records_a_data_file_created_and_deleted_once_on(self):
         logger = logging.getLogger("nion.swift.data_files")
         # a large format size of 256 stores (2, 3) float32 data in ndata and (3, 5, 7) float32 data in HDF5.
