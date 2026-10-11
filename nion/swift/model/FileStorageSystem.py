@@ -1159,8 +1159,10 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         # it again.
         file_path = pathlib.Path(storage_handler.reference)
         try:
-            file_path.unlink(missing_ok=True)
-            data_files_logger.debug("data file deleted: %s, reason another file of data item %s chosen, at load", file_path, data_item_uuid)
+            StorageHandler.move_data_file(file_path, None, reason=f"another file of data item {data_item_uuid} chosen, at load")
+        except FileNotFoundError:
+            # a file which vanished since the scan is already gone, as the delete intends.
+            data_files_logger.debug("data file already gone: %s, reason another file of data item %s chosen, at load", file_path, data_item_uuid)
         except OSError as e:
             logging.getLogger("loader").warning(f"Unable to delete data file {file_path} ({e}).")
             data_files_logger.debug("duplicate data file delete at load refused: %s, data item %s, error %s", file_path, data_item_uuid, e)

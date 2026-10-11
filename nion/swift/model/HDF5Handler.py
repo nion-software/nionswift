@@ -121,7 +121,8 @@ class HDF5FileEntry:
     """An HDF5 file at a path, opened when first used.
 
     Each handler opens its own file, so closing it affects only that handler's data. The file may be opened again after
-    it is closed. The count of open files is kept for detecting unclosed files in tests.
+    it is closed. The count of open files is kept for detecting unclosed files in tests. Each open and close is also
+    recorded in StorageHandler, so that move_data_file refuses to move or delete a file which this process has open.
     """
     _open_count = 0
     __open_count_lock = threading.Lock()
@@ -151,6 +152,7 @@ class HDF5FileEntry:
                 self.__fp = h5py.File(self.__path, "a")
                 with HDF5FileEntry.__open_count_lock:
                     HDF5FileEntry._open_count += 1
+                StorageHandler.note_data_file_opened(self.__path)
 
     def close(self) -> None:
         with self.__lock:
@@ -158,6 +160,7 @@ class HDF5FileEntry:
                 self.__fp.close()
                 with HDF5FileEntry.__open_count_lock:
                     HDF5FileEntry._open_count -= 1
+                StorageHandler.note_data_file_closed(self.__path)
             self.__fp = None
 
     @property
@@ -258,8 +261,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
                     # case 2
                     json_properties = self.__dataset.attrs.get("properties", "")
                     self.__release_file()
-                    os.remove(self.__file_path)
-                    data_files_logger.debug("data file deleted: %s, file type HDF5, reason data of another shape or dtype written", self.__file_path)
+                    StorageHandler.move_data_file(pathlib.Path(self.__file_path), None, reason="data of another shape or dtype written")
                     chunks = get_write_chunk_shape_for_data(data.shape, data.dtype, data_descriptor)
                     self.__dataset = self.__file.fp.require_dataset("data", shape=data.shape, dtype=data.dtype, chunks=chunks)
                     data_files_logger.debug("data file created: %s, file type HDF5, shape %s, dtype %s", self.__file_path, data.shape, data.dtype)
@@ -287,8 +289,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
                     self.__dataset = self.__file.fp["data"]
                 json_properties = self.__dataset.attrs.get("properties", "")
                 self.__release_file()
-                os.remove(self.__file_path)
-                data_files_logger.debug("data file deleted: %s, file type HDF5, reason data reserved", self.__file_path)
+                StorageHandler.move_data_file(pathlib.Path(self.__file_path), None, reason="data reserved")
                 self.__file.open()
             # reserve the data
             chunks = get_write_chunk_shape_for_data(data_shape, data_dtype, data_descriptor)
@@ -371,8 +372,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 if trash_file_path:
                     StorageHandler.move_data_file_to_trash(pathlib.Path(self.__file_path), trash_file_path, reason="data item removed")
                 else:
-                    os.remove(self.__file_path)
-                    data_files_logger.debug("data file deleted: %s, file type HDF5", self.__file_path)
+                    StorageHandler.move_data_file(pathlib.Path(self.__file_path), None)
 
     # give up the current file by closing it, under the holders of its data handle, who can no longer read it. the
     # handler continues with a new file entry at its path, opened when next used, so that the earlier file, if queued as
