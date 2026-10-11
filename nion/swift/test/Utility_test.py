@@ -1,8 +1,11 @@
+import contextlib
 import contextvars
 import io
 import json
 import os
+import pathlib
 import sys
+import tempfile
 import typing
 import unittest
 import zoneinfo
@@ -202,6 +205,26 @@ class TestUtilityClass(unittest.TestCase):
             inner_redirection.end()
             context.run(print, "x")
         self.assertEqual("x\n", output.getvalue())
+
+    def test_move_of_data_file_refused_by_the_file_system_leaves_no_copy_at_the_new_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = pathlib.Path(directory) / "data"
+            data_dir.mkdir()
+            file_path = data_dir / "data.h5"
+            file_path.write_bytes(bytes(8))
+            new_file_path = pathlib.Path(directory) / "trash" / "data.h5"
+            new_file_path.parent.mkdir()
+            # the move is refused while the file stays readable, so that a copy could be made. Windows refuses to move a
+            # file which is open, and macOS and Linux refuse to move a file out of a read-only folder, but not an open one.
+            with contextlib.ExitStack() as exit_stack:
+                if sys.platform == "win32":
+                    exit_stack.enter_context(open(file_path, "rb"))
+                else:
+                    data_dir.chmod(0o555)
+                    exit_stack.callback(data_dir.chmod, 0o755)
+                with self.assertRaises(OSError):
+                    Utility.move_data_file(file_path, new_file_path)
+            self.assertFalse(new_file_path.exists())
 
 
 if __name__ == '__main__':

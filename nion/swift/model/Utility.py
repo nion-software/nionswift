@@ -7,12 +7,14 @@ import contextlib
 import contextvars
 import dataclasses
 import datetime
+import errno
 import functools
 import gettext
 import logging
 import os
 import pathlib
 import re
+import shutil
 import sys
 import threading
 import time
@@ -29,6 +31,8 @@ import numpy
 from nion.utils import DateTime
 
 _ = gettext.gettext
+
+data_files_logger = logging.getLogger("nion.swift.data_files")
 
 
 # datetimes are _local_ datetimes and must use this specific ISO 8601 format. 2013-11-17T08:43:21.389391
@@ -829,3 +833,44 @@ def make_pretty_size_str(total_bytes: int | float) -> str:
         return f"{total_bytes / gigabyte:.2f} GB"
     else:
         return f"{total_bytes / terabyte:.2f} TB"
+
+
+def move_data_file(file_path: pathlib.Path, new_file_path: pathlib.Path | None, *, reason: str | None = None) -> None:
+    """Move the data file at file_path to new_file_path, or delete it when new_file_path is None.
+
+    The reason, if given, goes into the data files log with the move.
+
+    Raises OSError if the file system refuses.
+    """
+    if new_file_path is not None:
+        try:
+            # shutil.move copies the file when the rename fails for any reason, so a refused rename would cost a whole copy.
+            os.rename(file_path, new_file_path)
+        except OSError as e:
+            if e.errno != errno.EXDEV:
+                raise
+            # another file system mounted on the data folder's trash or date folders.
+            shutil.move(file_path, new_file_path)
+        if reason is not None:
+            data_files_logger.debug("data file moved: %s, to %s, reason %s", file_path, new_file_path, reason)
+        else:
+            data_files_logger.debug("data file moved: %s, to %s", file_path, new_file_path)
+    else:
+        os.remove(file_path)
+        if reason is not None:
+            data_files_logger.debug("data file deleted: %s, reason %s", file_path, reason)
+        else:
+            data_files_logger.debug("data file deleted: %s", file_path)
+
+
+def move_data_file_to_trash(file_path: pathlib.Path, trash_file_path: pathlib.Path, *, reason: str | None = None) -> None:
+    """Move the data file at file_path to trash_file_path, making the trash folder if needed.
+
+    A file of the same name already in the trash stays, and the data file is deleted instead. The reason, if given, goes
+    into the data files log with the move or delete. Raises as move_data_file.
+    """
+    if trash_file_path.exists():
+        move_data_file(file_path, None, reason=reason)
+    else:
+        trash_file_path.parent.mkdir(exist_ok=True)
+        move_data_file(file_path, trash_file_path, reason=reason)
