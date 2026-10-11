@@ -7,6 +7,7 @@ import errno
 import os
 import pathlib
 import shutil
+import threading
 import typing
 import uuid
 
@@ -213,13 +214,51 @@ class IdleFiles:
         self.__idle_files.clear()
 
 
+# the paths of the data files which this process has open, with the number of times it has each open, so that
+# move_data_file refuses to move or delete one on every platform. the lock protects the counts.
+_open_data_file_path_counts: dict[str, int] = collections.defaultdict(int)
+_open_data_file_paths_lock = threading.Lock()
+
+
+# the key of a data file's path. this process makes the path of each data file from its project's data folder, so the
+# same file always has the same path, up to its case and separators on Windows, and the key doesn't resolve symlinks,
+# which on Windows opens the file.
+def get_data_file_path_key(path: pathlib.Path) -> str:
+    return os.path.normcase(os.path.abspath(path))
+
+
+def note_data_file_opened(path: pathlib.Path) -> None:
+    """Record that this process opened the data file at path. Any thread."""
+    with _open_data_file_paths_lock:
+        _open_data_file_path_counts[get_data_file_path_key(path)] += 1
+
+
+def note_data_file_closed(path: pathlib.Path) -> None:
+    """Record that this process closed the data file at path, which it had opened. Any thread."""
+    path_key = get_data_file_path_key(path)
+    with _open_data_file_paths_lock:
+        _open_data_file_path_counts[path_key] -= 1
+        if _open_data_file_path_counts[path_key] == 0:
+            del _open_data_file_path_counts[path_key]
+
+
+def is_data_file_open(path: pathlib.Path) -> bool:
+    """Return whether this process has the data file at path open. Any thread."""
+    with _open_data_file_paths_lock:
+        return get_data_file_path_key(path) in _open_data_file_path_counts
+
+
 def move_data_file(file_path: pathlib.Path, new_file_path: pathlib.Path | None, *, reason: str | None = None) -> None:
     """Move the data file at file_path to new_file_path, or delete it when new_file_path is None.
 
     The reason, if given, goes into the data files log with the move.
 
+    Raises PermissionError if this process has recorded either path as open, and then doesn't move or delete either file.
     Raises OSError if the file system refuses.
     """
+    for path in (file_path, new_file_path):
+        if path is not None and is_data_file_open(path):
+            raise PermissionError(errno.EACCES, "Data file is open in this process", str(path))
     if new_file_path is not None:
         try:
             # shutil.move copies the file when the rename fails for any reason, so a refused rename would cost a whole copy.

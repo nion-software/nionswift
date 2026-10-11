@@ -518,8 +518,7 @@ class NDataHandler(StorageHandler.StorageHandler):
                 if trash_file_path:
                     StorageHandler.move_data_file_to_trash(pathlib.Path(absolute_file_path), trash_file_path, reason="data item removed")
                 else:
-                    os.remove(absolute_file_path)
-                    data_files_logger.debug("data file deleted: %s, file type ndata", absolute_file_path)
+                    StorageHandler.move_data_file(pathlib.Path(absolute_file_path), None)
 
 
 class NDataHandlerFactory(StorageHandler.StorageHandlerFactoryLike):

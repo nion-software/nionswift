@@ -1157,6 +1157,27 @@ class TestStorageClass(unittest.TestCase):
                 with document_model.ref():
                     self.assertTrue(numpy.array_equal(expected, document_model.data_items[0].data))
 
+    def test_move_of_open_data_file_is_refused(self):
+        with create_temp_profile_context() as profile_context:
+            file_path = profile_context.workspace_dir / "data.h5"
+            new_file_path = profile_context.workspace_dir / "moved.h5"
+            file = HDF5Handler.HDF5FileEntry(file_path)
+            file.open()
+            try:
+                with self.assertRaises(PermissionError):
+                    StorageHandler.move_data_file(file_path, new_file_path)
+                with self.assertRaises(PermissionError):
+                    StorageHandler.move_data_file(file_path, None)
+                # another spelling of the open path is refused too.
+                with self.assertRaises(PermissionError):
+                    StorageHandler.move_data_file(file_path.parent / ".." / file_path.parent.name / file_path.name, None)
+                self.assertTrue(file_path.exists())
+            finally:
+                file.close()
+            StorageHandler.move_data_file(file_path, new_file_path)
+            self.assertFalse(file_path.exists())
+            self.assertTrue(new_file_path.exists())
+
     def test_hdf5_files_close_once_idle(self):
         stored_list = [numpy.random.default_rng(46 + index).random((3, 5 + index, 7)).astype(numpy.float32) for index in range(4)]
         clock_time = [100.0]
