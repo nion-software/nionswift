@@ -130,6 +130,12 @@ class HDF5FileEntry:
         self.__lock = threading.RLock()
         self.__path = path
         self.__fp: typing.Optional[_HDF5FilePointer] = None
+        # whether this file is queued as idle, waiting to be taken in by the idle files. it is set when the file is
+        # queued, under its handler's lock or in a finalizer, and cleared on the main thread as the file is taken in. it
+        # needs no lock of its own: reading or writing it is atomic, and it is set before the file is queued and cleared
+        # only after it is taken, so a file which is not queued again while it is set is never lost. two threads
+        # queueing the file at once may both queue it, which is harmless.
+        self.is_queued_idle = False
 
     @property
     def fp(self) -> _HDF5FilePointer:
@@ -154,6 +160,10 @@ class HDF5FileEntry:
                     HDF5FileEntry._open_count -= 1
             self.__fp = None
 
+    @property
+    def is_open(self) -> bool:
+        with self.__lock:
+            return self.__fp is not None
 
 
 class HDF5Handler(StorageHandler.StorageHandler):
@@ -162,7 +172,8 @@ class HDF5Handler(StorageHandler.StorageHandler):
     def __init__(self, file_path: str | pathlib.Path, factory: HDF5HandlerFactory) -> None:
         self.__file_path = str(file_path)
         self.__lock = threading.RLock()
-        # the factory which made this handler.
+        # the factory which made this handler. its idle files, if any, close the current file once nobody has used it
+        # for a while; without them, the handler keeps its current file open until it closes or gives it up.
         self.__factory = factory
         self.__file = HDF5FileEntry(pathlib.Path(self.__file_path))
         self.__dataset: typing.Any = None
@@ -264,6 +275,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
             if json_properties is not None:
                 self.__dataset.attrs["properties"] = json_properties
             self.__file.fp.flush()
+            self.__queue_if_idle()
 
     def reserve_data(self, data_shape: DataAndMetadata.ShapeType, data_dtype: numpy.typing.DTypeLike, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:
         # reserve data of the given shape and dtype, filled with zeros
@@ -288,33 +300,68 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 dtype = numpy.dtype(data_dtype)
                 data_files_logger.debug("data file created: %s, file type HDF5, shape %s, dtype %s", self.__file_path, data_shape, dtype)
                 data_files_logger.debug("data reserved: %s, file type HDF5, shape %s, dtype %s", self.__file_path, data_shape, dtype)
+            self.__queue_if_idle()
 
     def write_properties(self, properties: PersistentDictType, file_datetime: datetime.datetime) -> None:
         with self.__lock:
             self.__ensure_dataset()
             self.__write_properties_to_dataset(properties)
             self.__file.fp.flush()
+            self.__queue_if_idle()
 
     def read_properties(self) -> PersistentDictType:
         with self.__lock:
             self.__ensure_dataset()
             json_properties = self.__dataset.attrs.get("properties", "")
+            self.__queue_if_idle()
             return typing.cast(PersistentDictType, json.loads(json_properties))
 
     def read_data(self) -> DataHandle.DataHandle | None:
         with self.__lock:
             self.__ensure_dataset()
             if self.__dataset.shape == (0, ):
+                self.__queue_if_idle()
                 return None
             data_handle = self.__get_data_handle()
             if data_handle is None:
                 data_handle = DataHandle.DataHandle(self.__dataset)
                 self.__data_handle_ref = weakref.ref(data_handle)
+                # when the last holder lets go, the file becomes idle. the finalizer queues this file entry, so it does
+                # nothing once the file is given up.
+                if (idle_files := self.__factory.idle_files) is not None:
+                    weakref.finalize(data_handle, idle_files.queue_idle, self, self.__file)
             return data_handle
 
     # return the data handle which read_data returns for the current dataset, or None once nobody holds it.
     def __get_data_handle(self) -> DataHandle.DataHandle | None:
         return self.__data_handle_ref() if self.__data_handle_ref else None
+
+    # queue the current file as idle when no data handle is held, so that it closes once nobody has used it for a while.
+    # called under the lock after using the file.
+    def __queue_if_idle(self) -> None:
+        if (idle_files := self.__factory.idle_files) is not None and self.__get_data_handle() is None:
+            idle_files.queue_idle(self, self.__file)
+
+    # whether the file is still the current file, open, and its data handle not held. any thread.
+    def _is_file_idle(self, file: StorageHandler.IdleFile) -> bool:
+        with self.__lock:
+            return file is self.__file and file.is_open and self.__get_data_handle() is None
+
+    # close the file if it is still idle, unless another thread holds the lock; return whether the lock was free. a data
+    # handle is only made under the lock, so a reader on another thread either holds a handle before this, and the file
+    # stays open, or opens the file again after it. main thread only; it never waits for this lock.
+    def close_idle_file_unless_busy(self, file: StorageHandler.IdleFile) -> bool:
+        if not self.__lock.acquire(blocking=False):
+            return False
+        try:
+            # the file is the current file once it is idle, so the handler closes its own file.
+            if self._is_file_idle(file):
+                self.__dataset = None
+                self.__data_handle_ref = None
+                self.__file.close()
+            return True
+        finally:
+            self.__lock.release()
 
     def remove(self, trash_file_path: pathlib.Path | None = None) -> None:
         # the lock makes the move or delete wait for a read in progress on another thread.
@@ -328,7 +375,8 @@ class HDF5Handler(StorageHandler.StorageHandler):
                     data_files_logger.debug("data file deleted: %s, file type HDF5", self.__file_path)
 
     # give up the current file by closing it, under the holders of its data handle, who can no longer read it. the
-    # handler continues with a new file entry at its path, opened when next used.
+    # handler continues with a new file entry at its path, opened when next used, so that the earlier file, if queued as
+    # idle, no longer matches.
     def __release_file(self) -> None:
         self.__dataset = None
         self.__data_handle_ref = None
@@ -337,6 +385,14 @@ class HDF5Handler(StorageHandler.StorageHandler):
 
 
 class HDF5HandlerFactory(StorageHandler.StorageHandlerFactoryLike):
+
+    def __init__(self, idle_files: StorageHandler.IdleFiles | None = None) -> None:
+        # the idle files of the storage system which makes handlers with this factory, if any.
+        self.__idle_files = idle_files
+
+    @property
+    def idle_files(self) -> StorageHandler.IdleFiles | None:
+        return self.__idle_files
 
     def get_storage_handler_type(self) -> str:
         return "hdf5"

@@ -1,4 +1,5 @@
 # standard libraries
+import asyncio
 import contextlib
 import copy
 import datetime
@@ -38,6 +39,7 @@ from nion.swift.model import DocumentModel
 from nion.swift.model import DynamicString
 from nion.swift.model import FileStorageSystem
 from nion.swift.model import Graphics
+from nion.swift.model import HDF5Handler
 from nion.swift.model import Persistence
 from nion.swift.model import Profile
 from nion.swift.model import Symbolic
@@ -64,8 +66,9 @@ def memory_usage_resource():
     return mem
 
 
-def create_temp_profile_context(no_remove: bool = False, *, large_format_size: int = FileStorageSystem.DEFAULT_LARGE_FORMAT_SIZE) -> TestContext.FileProfileContext:
-    return TestContext.FileProfileContext(pathlib.Path.cwd(), no_remove=no_remove, large_format_size=large_format_size)
+def create_temp_profile_context(no_remove: bool = False, *, large_format_size: int = FileStorageSystem.DEFAULT_LARGE_FORMAT_SIZE,
+                                idle_file_delay: float = FileStorageSystem.DEFAULT_IDLE_FILE_DELAY, clock: typing.Callable[[], float] | None = None) -> TestContext.FileProfileContext:
+    return TestContext.FileProfileContext(pathlib.Path.cwd(), no_remove=no_remove, large_format_size=large_format_size, idle_file_delay=idle_file_delay, clock=clock)
 
 
 def create_memory_profile_context() -> TestContext.MemoryProfileContext:
@@ -1104,6 +1107,112 @@ class TestStorageClass(unittest.TestCase):
                 document_model = profile_context.create_document_model(auto_close=False)
                 with document_model.ref():
                     self.assertTrue(numpy.array_equal(expected, document_model.data_items[0].data))
+
+    def test_hdf5_files_close_once_idle(self):
+        stored_list = [numpy.random.default_rng(46 + index).random((3, 5 + index, 7)).astype(numpy.float32) for index in range(4)]
+        clock_time = [100.0]
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0, idle_file_delay=5.0, clock=lambda: clock_time[0]) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                for stored in stored_list:
+                    document_model.append_data_item(DataItem.DataItem(stored))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                open_count = HDF5Handler.HDF5FileEntry._open_count
+                for data_item, stored in zip(document_model.data_items, stored_list):
+                    self.assertTrue(numpy.array_equal(stored, data_item.xdata.data))
+                self.assertEqual(open_count + 4, HDF5Handler.HDF5FileEntry._open_count)
+                document_model.close_released_files()
+                clock_time[0] += 4.9
+                document_model.close_released_files()
+                self.assertEqual(open_count + 4, HDF5Handler.HDF5FileEntry._open_count)
+                clock_time[0] += 0.1
+                document_model.close_released_files()
+                self.assertEqual(open_count, HDF5Handler.HDF5FileEntry._open_count)
+                # the files open again when next read.
+                for data_item, stored in zip(document_model.data_items, stored_list):
+                    self.assertTrue(numpy.array_equal(stored, data_item.xdata.data))
+
+    def test_idle_file_closes_without_a_window(self):
+        stored = numpy.random.default_rng(43).random((3, 5, 7)).astype(numpy.float32)
+        # a large format size of 0 stores any data in HDF5; a delay of 0 closes idle files at the next close.
+        with create_temp_profile_context(large_format_size=0, idle_file_delay=0.0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(stored))
+            open_count = HDF5Handler.HDF5FileEntry._open_count
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = document_model.data_items[0]
+                self.assertTrue(numpy.array_equal(stored, data_item.xdata.data))
+                self.assertEqual(open_count + 1, HDF5Handler.HDF5FileEntry._open_count)
+                # run the document model's event loop until the idle file closes. the timeout only keeps a failing test
+                # from running on.
+                deadline = time.monotonic() + DocumentModel.CLOSE_RELEASED_FILES_INTERVAL + 5.0
+                while HDF5Handler.HDF5FileEntry._open_count > open_count and time.monotonic() < deadline:
+                    document_model.event_loop.run_until_complete(asyncio.sleep(0.05))
+                self.assertEqual(open_count, HDF5Handler.HDF5FileEntry._open_count)
+
+    def test_title_change_file_closes_once_idle(self):
+        stored = numpy.random.default_rng(46).random((3, 5, 7)).astype(numpy.float32)
+        # a large format size of 0 stores any data in HDF5; a delay of 0 closes idle files at the next close.
+        with create_temp_profile_context(large_format_size=0, idle_file_delay=0.0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(stored))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                open_count = HDF5Handler.HDF5FileEntry._open_count
+                data_item = document_model.data_items[0]
+                data_item.title = "title"
+                self.assertEqual(open_count + 1, HDF5Handler.HDF5FileEntry._open_count)
+                document_model.close_released_files()
+                self.assertEqual(open_count, HDF5Handler.HDF5FileEntry._open_count)
+
+    def test_file_used_within_delay_stays_open(self):
+        stored = numpy.random.default_rng(46).random((3, 5, 7)).astype(numpy.float32)
+        clock_time = [100.0]
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0, idle_file_delay=5.0, clock=lambda: clock_time[0]) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(stored))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                open_count = HDF5Handler.HDF5FileEntry._open_count
+                data_item = document_model.data_items[0]
+                # each read takes and drops a data handle; in all, more time passes than the delay.
+                for index in range(10):
+                    self.assertTrue(numpy.array_equal(stored[index % 3], data_item.xdata.data[index % 3]))
+                    document_model.close_released_files()
+                    self.assertEqual(open_count + 1, HDF5Handler.HDF5FileEntry._open_count)
+                    clock_time[0] += 1.0
+                clock_time[0] += 4.0
+                document_model.close_released_files()
+                self.assertEqual(open_count, HDF5Handler.HDF5FileEntry._open_count)
+
+    def test_held_hdf5_file_stays_open_while_idle(self):
+        stored = numpy.random.default_rng(46).random((3, 5, 7)).astype(numpy.float32)
+        replacement = numpy.random.default_rng(48).random((5, 4, 6)).astype(numpy.float32)
+        # a large format size of 0 stores any data in HDF5; a delay of 0 closes idle files at the next close.
+        with create_temp_profile_context(large_format_size=0, idle_file_delay=0.0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(stored))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                open_count = HDF5Handler.HDF5FileEntry._open_count
+                data_item = document_model.data_items[0]
+                # data of a new shape gives up the file for a new one, which is queued as idle; its data is then held, as a
+                # display holds it.
+                data_item.set_data(replacement)
+                with data_item.data_ref():
+                    document_model.close_released_files()
+                    self.assertEqual(open_count + 1, HDF5Handler.HDF5FileEntry._open_count)
+                    self.assertTrue(numpy.array_equal(replacement, data_item.data))
+                document_model.close_released_files()
+                self.assertEqual(open_count, HDF5Handler.HDF5FileEntry._open_count)
 
     def test_data_files_log_is_off_by_default_and_records_a_data_file_created_and_deleted_once_on(self):
         logger = logging.getLogger("nion.swift.data_files")
