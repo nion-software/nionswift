@@ -115,7 +115,7 @@ class DataItemStorageAdapter:
         file_datetime = getattr(item, "created_local")
         self.__storage_handler.write_properties(Migration.transform_from_latest(copy.deepcopy(self.__properties)), file_datetime)
 
-    def update_data(self, item: Persistence.PersistentObject, data: _NDArray | None, data_descriptor: DataAndMetadata.DataDescriptor | None) -> None:
+    def update_data(self, item: Persistence.PersistentObject, data: StorageHandler.StoredData | None, data_descriptor: DataAndMetadata.DataDescriptor | None) -> None:
         file_datetime = getattr(item, "created_local")
         if data is not None and data_descriptor:
             self.__storage_handler.write_data(data, data_descriptor, file_datetime)
@@ -124,7 +124,7 @@ class DataItemStorageAdapter:
         file_datetime = getattr(item, "created_local")
         self.__storage_handler.reserve_data(data_shape, data_dtype, data_descriptor, file_datetime)
 
-    def load_data(self, item: Persistence.PersistentObject) -> typing.Optional[_NDArray]:
+    def load_data(self, item: Persistence.PersistentObject) -> StorageHandler.StoredData | None:
         return self.__storage_handler.read_data()
 
 
@@ -518,7 +518,7 @@ class PersistentStorageSystem(Persistence.PersistentStorageInterface):
     def read_external_data(self, item: Persistence.PersistentObject, name: str) -> typing.Any:
         return None
 
-    def write_external_data(self, item: Persistence.PersistentObject, name: str, value: _NDArray) -> None:
+    def write_external_data(self, item: Persistence.PersistentObject, name: str, value: StorageHandler.StoredData) -> None:
         pass
 
     def reserve_external_data(self, item: Persistence.PersistentObject, name: str, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, data_descriptor: tuple[bool, int, int]) -> None:
@@ -883,7 +883,7 @@ class ProjectStorageSystem(PersistentStorageSystem):
         return super().read_external_data(item, name)
 
     # override
-    def write_external_data(self, item: Persistence.PersistentObject, name: str, value: _NDArray) -> None:
+    def write_external_data(self, item: Persistence.PersistentObject, name: str, value: StorageHandler.StoredData) -> None:
         if isinstance(item, DataItem.DataItem) and name == "data":
             self.__write_data_item_data(item, value)
         else:
@@ -926,7 +926,7 @@ class ProjectStorageSystem(PersistentStorageSystem):
             return storage.storage_handler.reference if storage else None
         return None
 
-    def __read_data_item_data(self, data_item: DataItem.DataItem) -> typing.Optional[_NDArray]:
+    def __read_data_item_data(self, data_item: DataItem.DataItem) -> StorageHandler.StoredData | None:
         storage_adapter = self.__storage_adapter_map.get(data_item.uuid)
         assert storage_adapter
         return storage_adapter.load_data(data_item)
@@ -950,7 +950,7 @@ class ProjectStorageSystem(PersistentStorageSystem):
             return new_storage_adapter
         return storage_adapter
 
-    def __write_data_item_data(self, data_item: DataItem.DataItem, data: typing.Optional[_NDArray]) -> None:
+    def __write_data_item_data(self, data_item: DataItem.DataItem, data: StorageHandler.StoredData | None) -> None:
         if not self.is_write_delayed(data_item):
             n_bytes = typing.cast(int, numpy.prod(data.shape, dtype=numpy.int64)) * numpy.dtype(data.dtype).itemsize if data is not None else 0
             storage_adapter = self.__ensure_valid_storage_adapter(data_item, n_bytes, False)
@@ -1398,7 +1398,7 @@ class MemoryStorageHandler(StorageHandler.StorageHandler):
         self._write_properties_count += 1
         self.__data_properties_map[self.__uuid] = Utility.clean_dict(properties)
 
-    def write_data(self, data: _NDArray, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:
+    def write_data(self, data: StorageHandler.StoredData, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:
         self.__data_map[self.__uuid] = numpy.copy(data)
 
     def reserve_data(self, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, data_descriptor: DataAndMetadata.DataDescriptor, file_datetime: datetime.datetime) -> None:

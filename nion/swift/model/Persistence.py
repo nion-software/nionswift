@@ -27,12 +27,11 @@ from nion.utils import DateTime
 from nion.utils import Event
 from nion.utils import Observable
 from nion.swift.model import Changes
+from nion.swift.model import StorageHandler
 from nion.swift.model import Utility
 
 
 PersistentDictType = typing.Dict[str, typing.Any]
-
-_NDArray = numpy.typing.NDArray[typing.Any]
 
 
 class PersistentContainerType(typing.Protocol):
@@ -318,7 +317,7 @@ class PersistentStorageInterface(typing.Protocol):
     def read_external_data(self, item: PersistentObject, name: str) -> typing.Any: ...
 
     @abc.abstractmethod
-    def write_external_data(self, item: PersistentObject, name: str, value: _NDArray) -> None: ...
+    def write_external_data(self, item: PersistentObject, name: str, value: StorageHandler.StoredData) -> None: ...
 
     @abc.abstractmethod
     def reserve_external_data(self, item: PersistentObject, name: str, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, data_descriptor: tuple[bool, int, int]) -> None: ...
