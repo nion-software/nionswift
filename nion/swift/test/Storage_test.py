@@ -18,6 +18,7 @@ import uuid
 # third party libraries
 import h5py
 import numpy
+import numpy.typing
 
 # local libraries
 from nion.data import Calibration
@@ -1035,6 +1036,33 @@ class TestStorageClass(unittest.TestCase):
             with document_model.ref():
                 data_item = document_model.data_items[0]
                 self.assertTrue(numpy.array_equal(expected, data_item.data))
+
+    def test_hdf5_data_item_whose_write_of_data_of_its_shape_fails_keeps_its_previous_properties(self):
+        # data which raises when the write reads it, as a write which fails part way does.
+        class FailingData:
+            def __init__(self, shape: tuple[int, ...], dtype: numpy.dtype) -> None:
+                self.shape = shape
+                self.dtype = dtype
+
+            def __array__(self, dtype: numpy.typing.DTypeLike = None, copy: bool | None = None) -> numpy.ndarray:
+                raise OSError("The write failed.")
+
+        stored = numpy.random.default_rng(58).random((3, 5, 7)).astype(numpy.float32)
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.new_data_item(DataAndMetadata.new_data_and_metadata(stored, metadata={"generation": 1})))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                failing_data = typing.cast(numpy.typing.NDArray[typing.Any], FailingData((3, 5, 7), numpy.dtype(numpy.float32)))
+                failing_xdata = DataAndMetadata.DataAndMetadata(data=failing_data, data_shape_and_dtype=((3, 5, 7), numpy.dtype(numpy.float32)), metadata={"generation": 2}, data_descriptor=DataAndMetadata.DataDescriptor(False, 1, 2))
+                with self.assertRaises(OSError):
+                    document_model.data_items[0].set_xdata(failing_xdata)
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertTrue(numpy.array_equal(stored, document_model.data_items[0].data))
+                self.assertEqual({"generation": 1}, document_model.data_items[0].metadata)
 
     def test_large_format_data_item_set_to_its_own_data_does_not_rewrite_data(self):
         # a large format size of 0 stores any data in HDF5.
