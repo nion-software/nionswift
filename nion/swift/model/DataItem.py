@@ -527,6 +527,15 @@ class DataItem(Persistence.PersistentObject):
     def __write_data(self) -> None:
         if self.__data is not None:
             self.write_external_data("data", self.__data)
+            self.__drop_given_data_once_stored()
+
+    # drop given data which is a data handle or a view of one, since it keeps another item's file open. a numpy array stays
+    # in memory, so that the next read doesn't load it again. the drop is under the mutex, so that a reader on another thread
+    # takes either the given data or loads the item's own.
+    def __drop_given_data_once_stored(self) -> None:
+        with self.__data_ref_count_mutex:
+            if self.__data is not None and not isinstance(self.__data, numpy.ndarray) and self.persistent_object_context and not self.is_write_delayed:
+                self.__data = None
 
     # write what changed while writes were delayed, the data before the properties which describe it.
     def _finish_pending_write(self) -> None:
@@ -1305,6 +1314,7 @@ class DataItem(Persistence.PersistentObject):
             if self.__data is not None:
                 if self.persistent_object_context and not self.is_write_delayed:
                     self.write_external_data("data", self.__data)
+                    self.__drop_given_data_once_stored()
                     self.__data_and_metadata_unloadable = True
             if new_data_and_metadata:
                 self.__write_data_metadata_properties(new_data_and_metadata.data_metadata, new_data_modified)
