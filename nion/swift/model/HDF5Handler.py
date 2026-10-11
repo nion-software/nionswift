@@ -159,9 +159,11 @@ class HDF5FileEntry:
 class HDF5Handler(StorageHandler.StorageHandler):
     count = 0  # useful for detecting leaks in tests
 
-    def __init__(self, file_path: typing.Union[str, pathlib.Path]) -> None:
+    def __init__(self, file_path: str | pathlib.Path, factory: HDF5HandlerFactory) -> None:
         self.__file_path = str(file_path)
         self.__lock = threading.RLock()
+        # the factory which made this handler.
+        self.__factory = factory
         self.__file = HDF5FileEntry(pathlib.Path(self.__file_path))
         self.__dataset: typing.Any = None
         # a weak reference to the data handle which read_data returns for the current dataset. every reader gets the
@@ -177,7 +179,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
 
     @property
     def factory(self) -> StorageHandler.StorageHandlerFactoryLike:
-        return HDF5HandlerFactory()
+        return self.__factory
 
     @property
     def storage_handler_type(self) -> str:
@@ -345,7 +347,7 @@ class HDF5HandlerFactory(StorageHandler.StorageHandlerFactoryLike):
         return False
 
     def make(self, file_path: pathlib.Path) -> StorageHandler.StorageHandler:
-        return HDF5Handler(self.make_path(file_path))
+        return HDF5Handler(self.make_path(file_path), self)
 
     def make_path(self, file_path: pathlib.Path) -> str:
         return str(file_path.with_suffix(self.get_extension()))

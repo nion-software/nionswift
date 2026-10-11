@@ -62,7 +62,7 @@ class TestHDF5Handler(unittest.TestCase):
             shutil.rmtree(data_dir)
         Cache.db_make_directory_if_needed(data_dir)
         try:
-            h = HDF5Handler.HDF5Handler(os.path.join(data_dir, "abc.h5"))
+            h = HDF5Handler.HDF5Handler(os.path.join(data_dir, "abc.h5"), HDF5Handler.HDF5HandlerFactory())
             with contextlib.closing(h):
                 p = {u"abc": 1, u"def": u"bcd", u"uuid": str(uuid.uuid4())}
                 # write properties
@@ -101,7 +101,7 @@ class TestHDF5Handler(unittest.TestCase):
     def test_indexing_data_handle_gives_the_values_of_the_stored_array(self):
         stored = numpy.random.default_rng(41).random((6, 9, 13)).astype(numpy.float32)
         with tempfile.TemporaryDirectory() as directory:
-            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5")
+            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5", HDF5Handler.HDF5HandlerFactory())
             with contextlib.closing(handler):
                 handler.write_data(stored, DataAndMetadata.DataDescriptor(False, 1, 2), datetime.datetime.now())
                 data_handle = handler.read_data()
@@ -117,7 +117,7 @@ class TestHDF5Handler(unittest.TestCase):
     def test_iterating_data_handle_gives_the_rows_of_the_stored_array(self):
         stored = numpy.random.default_rng(41).random((6, 9, 13)).astype(numpy.float32)
         with tempfile.TemporaryDirectory() as directory:
-            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5")
+            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5", HDF5Handler.HDF5HandlerFactory())
             with contextlib.closing(handler):
                 handler.write_data(stored, DataAndMetadata.DataDescriptor(False, 1, 2), datetime.datetime.now())
                 data_handle = handler.read_data()
@@ -130,7 +130,7 @@ class TestHDF5Handler(unittest.TestCase):
     def test_converting_data_handle_to_numpy_gives_the_stored_array(self):
         stored = numpy.random.default_rng(41).random((6, 9, 13)).astype(numpy.float32)
         with tempfile.TemporaryDirectory() as directory:
-            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5")
+            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5", HDF5Handler.HDF5HandlerFactory())
             with contextlib.closing(handler):
                 handler.write_data(stored, DataAndMetadata.DataDescriptor(False, 1, 2), datetime.datetime.now())
                 data_handle = handler.read_data()
@@ -142,7 +142,7 @@ class TestHDF5Handler(unittest.TestCase):
     def test_data_handle_as_another_dtype_reads_the_stored_array_converted(self):
         stored = numpy.random.default_rng(41).random((6, 9, 13)).astype(numpy.float32)
         with tempfile.TemporaryDirectory() as directory:
-            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5")
+            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5", HDF5Handler.HDF5HandlerFactory())
             with contextlib.closing(handler):
                 handler.write_data(stored, DataAndMetadata.DataDescriptor(False, 1, 2), datetime.datetime.now())
                 data_handle = handler.read_data()
@@ -154,7 +154,7 @@ class TestHDF5Handler(unittest.TestCase):
     def test_slice_of_data_handle_is_independent_of_the_stored_data(self):
         stored = numpy.random.default_rng(41).random((6, 9)).astype(numpy.float32)
         with tempfile.TemporaryDirectory() as directory:
-            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5")
+            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5", HDF5Handler.HDF5HandlerFactory())
             with contextlib.closing(handler):
                 handler.write_data(stored, DataAndMetadata.DataDescriptor(False, 0, 2), datetime.datetime.now())
                 data_handle = handler.read_data()
@@ -168,8 +168,8 @@ class TestHDF5Handler(unittest.TestCase):
         stored = numpy.random.default_rng(41).random((6, 9)).astype(numpy.float32)
         data_descriptor = DataAndMetadata.DataDescriptor(False, 0, 2)
         with tempfile.TemporaryDirectory() as directory:
-            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5")
-            other_handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "other.h5")
+            handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5", HDF5Handler.HDF5HandlerFactory())
+            other_handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "other.h5", HDF5Handler.HDF5HandlerFactory())
             with contextlib.closing(handler), contextlib.closing(other_handler):
                 handler.write_data(stored, data_descriptor, datetime.datetime.now())
                 other_handler.write_data(numpy.zeros_like(stored), data_descriptor, datetime.datetime.now())
