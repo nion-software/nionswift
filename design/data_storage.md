@@ -1,6 +1,6 @@
 # Nion Swift Data Storage
 
-A project stores each data item's data, with the data item's properties, in a data file of its own, and stores its other items in its index file. This document describes how a project's file storage chooses, writes, reads, removes and loads data files, and which threads touch a data item's data. The code is in `FileStorageSystem.py`, `NDataHandler.py`, `HDF5Handler.py` and the data handling of `DataItem.py`. Tests also use `MemoryProjectStorageSystem`, which holds the same content in dictionaries.
+A project stores each data item's data, with the data item's properties, in a data file of its own, and stores its other items in its index file. This document describes how a project's file storage chooses, writes, reads, removes and loads data files, and which threads touch a data item's data. The code is in `FileStorageSystem.py`, `NDataHandler.py`, `HDF5Handler.py`, `DataHandle.py` and the data handling of `DataItem.py`. Tests also use `MemoryProjectStorageSystem`, which holds the same content in dictionaries.
 
 ## Terms
 
@@ -26,13 +26,13 @@ An HDF5 file holds one dataset, `data`, with the properties as JSON in its `prop
 
 ### Reading
 
-A data item loads its data from its file when the first reference to the data is taken, and drops it when the last reference goes, once the data is written to the file. ndata data is read into memory. HDF5 data is the h5py dataset itself: a partial update writes into the file through it, and a holder of it can no longer read it once a reshape, a reserve, a storage type change or a removal has closed the file.
+A data item loads its data from its file when the first reference to the data is taken, and drops it when the last reference goes, once the data is written to the file. ndata data is read into memory. HDF5 data is a data handle, `DataHandle`, over the h5py dataset, which the handle doesn't expose. The handle has the interface of an h5py dataset: indexing it reads that part of the file into a numpy array, converting it to numpy reads all of it, and assigning to an index writes into the file, as a partial update does. Numpy functions, and numpy arithmetic with an array on the left, read all of it. The handle has no arithmetic operators of its own and few array methods, so these need it converted to numpy first. The handler hands out the same handle for its current dataset for as long as anyone holds it. A holder of the handle can no longer read it once a reshape, a reserve, a storage type change or a removal has closed the file.
 
 ### Writing
 
-When a data item's data is set or partially updated, when the data item is inserted into a project, and when its write delay ends, it writes its properties and then its data. A reserve first replaces the file's data with data of the new shape and dtype, which reads as zeros, keeping the file's properties, and then writes the properties which describe the new shape. Each change to a property rewrites all of the data item's properties. While a data item's writes are delayed, as in a transaction, it keeps its data in memory and writes its properties and data when the delay ends; a reserve still writes its data at once, and a partial update to HDF5 data still writes into the file through the dataset.
+When a data item's data is set or partially updated, when the data item is inserted into a project, and when its write delay ends, it writes its properties and then its data. A reserve first replaces the file's data with data of the new shape and dtype, which reads as zeros, keeping the file's properties, and then writes the properties which describe the new shape. Each change to a property rewrites all of the data item's properties. While a data item's writes are delayed, as in a transaction, it keeps its data in memory and writes its properties and data when the delay ends; a reserve still writes its data at once, and a partial update to HDF5 data still writes into the file through the data handle.
 
-A partial update to ndata data changes the data in memory and rewrites the whole file. A partial update to HDF5 data writes the slice into the file through the dataset, and the storage then flushes the file.
+A partial update to ndata data changes the data in memory and rewrites the whole file. A partial update to HDF5 data writes the slice into the file through the data handle, and the storage then flushes the file.
 
 Setting or partially updating data records the current session on the data item. The session chooses the folder of a file made later, by a storage type change or a restore; an existing file stays where it is.
 
@@ -58,4 +58,4 @@ A data item's lock, `__data_ref_count_mutex` in `DataItem`, guards its loaded da
 
 ### Data files log
 
-The logger `nion.swift.data_files` records each data file created, written, reserved, moved and deleted, each storage type change, each ndata read and properties rewrite, and each HDF5 write through the dataset, all at DEBUG. Turn it on with `logging.getLogger("nion.swift.data_files").setLevel(logging.DEBUG)`, for example from the console or a debugger; its records then go to stderr through the handler the application adds to the root logger.
+The logger `nion.swift.data_files` records each data file created, written, reserved, moved and deleted, each storage type change, each ndata read and properties rewrite, and each HDF5 write through the data handle, all at DEBUG. Turn it on with `logging.getLogger("nion.swift.data_files").setLevel(logging.DEBUG)`, for example from the console or a debugger; its records then go to stderr through the handler the application adds to the root logger.
