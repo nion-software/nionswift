@@ -30,11 +30,11 @@ A data item loads its data from its file when the first reference to the data is
 
 ### Writing
 
-When a data item's data is set or partially updated, when the data item is inserted into a project, and when its write delay ends, it writes its properties and then its data. A reserve first replaces the file's data with data of the new shape and dtype, which reads as zeros, keeping the file's properties, and then writes the properties which describe the new shape. Each change to a property rewrites all of the data item's properties. While a data item's writes are delayed, as in a transaction, it keeps its data in memory and writes its properties and data when the delay ends; a reserve still writes its data at once, and a partial update to HDF5 data still writes into the file through the data handle.
+When a data item's data is set or partially updated, when the data item is inserted into a project, and when its write delay ends, it writes its data and then the properties which describe the data, so that a failed write of data of the file's shape, dtype and type leaves the earlier properties. Data of another shape or dtype in HDF5, and a storage type change, delete the file first (see What each file holds and File type). A reserve first replaces the file's data with data of the new shape and dtype, which reads as zeros, keeping the file's properties, and then writes the properties which describe the new shape. Each change to a property rewrites all of the data item's properties. While a data item's writes are delayed, as in a transaction, it keeps its data in memory and writes its data and properties when the delay ends; a reserve still writes its data at once, and a partial update to HDF5 data still writes into the file through the data handle, while the properties which describe them wait for the delay to end.
 
 A partial update to ndata data changes the data in memory and rewrites the whole file. A partial update to HDF5 data writes the slice into the file through the data handle, and the storage then flushes the file.
 
-Setting or partially updating data records the current session on the data item. The session chooses the folder of a file made later, by a storage type change or a restore; an existing file stays where it is.
+Setting or partially updating data records the current session on the data item. The session chooses the folder of a file made later, by a storage type change or a restore; an existing file stays where it is. It is recorded before the data is written, so that a storage type change during the write puts the new file in the current session's folder.
 
 ### Removing and restoring
 
