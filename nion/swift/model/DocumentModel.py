@@ -1545,7 +1545,11 @@ class DocumentModel(Observable.Observable, ReferenceCounting.ReferenceCounted, D
         with self.__live_data_items_lock:
             live_count = self.__live_data_items.get(data_item.uuid, 0) - 1
             assert live_count >= 0
-            self.__live_data_items[data_item.uuid] = live_count
+            # remove an entry whose count returns to zero, so that the counts don't keep every data item which was ever live.
+            if live_count > 0:
+                self.__live_data_items[data_item.uuid] = live_count
+            else:
+                self.__live_data_items.pop(data_item.uuid, None)
         if live_count == 0:
             data_item._exit_live_state()
             for dependent_data_item in self.get_dependent_data_items(data_item):
