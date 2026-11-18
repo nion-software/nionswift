@@ -3049,7 +3049,11 @@ class DisplayItem(Persistence.PersistentObject):
 
     @property
     def tool_tip_str(self) -> str:
-        lines = [self.displayed_title, self.size_and_data_format_as_string, self.storage_string, self.date_for_sorting_local_as_string, self.status_str, self.project_str]
+        return self.get_tool_tip_str(self.date_for_sorting_local_as_string)
+
+    def get_tool_tip_str(self, date_str: str) -> str:
+        """Return the tool tip of the display item, with date_str as the text of its date."""
+        lines = [self.displayed_title, self.size_and_data_format_as_string, self.storage_string, date_str, self.status_str, self.project_str]
         lines = [line for line in lines if line]
         return "\n".join(lines)
 

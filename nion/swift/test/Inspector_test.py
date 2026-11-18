@@ -76,6 +76,23 @@ class TestInspectorClass(unittest.TestCase):
                 inspector_section.info_title_label.editing_finished("Title2")
                 self.assertEqual("Title2", display_item.title)
 
+    def test_inspector_shows_created_dates_in_the_user_interface_locale(self):
+        # the test user interface has no locale data, so it writes the date in its fixed form.
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item = DataItem.DataItem(numpy.zeros((8, 8), numpy.uint32))
+            document_model.append_data_item(data_item)
+            display_item = document_model.get_display_item_for_data_item(data_item)
+            display_data_channel = display_item.display_data_channels[0]
+            info_inspector_section = Inspector.InfoInspectorSection(document_controller, display_item)
+            data_info_inspector_section = Inspector.DataInfoInspectorSection(document_controller, display_data_channel)
+            with contextlib.closing(info_inspector_section), contextlib.closing(data_info_inspector_section):
+                self.assertEqual(display_item.created_local.strftime("%a %Y-%m-%d %H:%M:%S"), info_inspector_section._info_section_handler._created_date_model.value)
+                self.assertEqual(data_item.created_local.strftime("%a %Y-%m-%d %H:%M:%S"), data_info_inspector_section._data_info_handler._created_date_model.value)
+                image_data_inspector_model = Inspector.ImageDataInspectorModel(document_controller, display_data_channel, display_item)
+                self.assertEqual(data_item.created_local.strftime("%a %Y-%m-%d %H:%M:%S"), image_data_inspector_model.info_datetime_model.value)
+
     def test_undo_title_changes_to_two_display_items_in_inspector_restores_both_titles(self) -> None:
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()

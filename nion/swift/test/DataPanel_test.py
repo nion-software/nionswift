@@ -794,6 +794,29 @@ class TestDataPanelClass(unittest.TestCase):
             self.assertFalse(detail_item._is_date_with_seconds)
             self.assertNotEqual(date_str_with_seconds, detail_item._date_str)
 
+    def test_data_panel_list_item_shows_its_date_in_the_user_interface_locale(self):
+        # the test user interface has no locale data, so it writes the date in its fixed form.
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            document_model.append_data_item(DataItem.DataItem(numpy.zeros((8, 8), numpy.uint32)))
+            document_controller.periodic()
+            data_panel = document_controller.find_dock_panel("data-panel")
+            list_item = data_panel._list_canvas_item.canvas_items[0]._canvas_item
+            self.assertEqual(list_item.date_for_sorting_local.strftime("%a %Y-%m-%d %H:%M:%S"), list_item.datetime_str)
+
+    def test_data_panel_item_tool_tip_shows_its_date_in_the_user_interface_locale(self):
+        # the test user interface has no locale data, so it writes the date in its fixed form.
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            document_model.append_data_item(DataItem.DataItem(numpy.zeros((8, 8), numpy.uint32)))
+            document_controller.periodic()
+            data_panel = document_controller.find_dock_panel("data-panel")
+            grid_flow_item_canvas_item = data_panel._list_canvas_item.canvas_items[0]
+            date_local = grid_flow_item_canvas_item._canvas_item.date_for_sorting_local
+            self.assertIn(date_local.strftime("%a %Y-%m-%d %H:%M:%S"), grid_flow_item_canvas_item.tool_tip.split("\n"))
+
     def test_data_panel_item_moved_by_sorting_keeps_showing_its_thumbnail(self):
         # updating the data of an item moves it to the top, which recreates its canvas item. it should not show blank.
         with TestContext.create_memory_context() as test_context:

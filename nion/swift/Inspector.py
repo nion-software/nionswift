@@ -20,6 +20,7 @@ import uuid
 from nion.data import Calibration
 from nion.swift import ComputationInspector
 from nion.swift import DataItemThumbnailWidget
+from nion.swift import DataPanel
 from nion.swift import DisplayPanel
 from nion.swift import EntityBrowser
 from nion.swift import GraphicsInspector
@@ -557,7 +558,7 @@ class InfoInspectorHandler(Declarative.Handler):
         self._editable_caption_model = Model.PropertyModel[str](display_item.caption)
         self._caption_current_index = Model.PropertyModel[int](0)
         self._session_id_model = Model.PropertyChangedPropertyModel[str](display_item, "session_id")
-        self._created_local_as_string_model = DisplayItemPropertyCommandModel(document_controller, display_item, "created_local_as_string")
+        self._created_date_model = Model.PropertyModel[str](document_controller.ui.format_date_time(display_item.created_local, DataPanel.FULL_DATE_TIME_SKELETON))
         self.info_title_label: typing.Optional[UserInterface.Widget] = None
 
         u = Declarative.DeclarativeUI()
@@ -602,7 +603,7 @@ class InfoInspectorHandler(Declarative.Handler):
             ),
             u.create_row(
                 u.create_label(text=_("Date"), width=60),
-                u.create_label(text="@binding(_created_local_as_string_model.value)"),
+                u.create_label(text="@binding(_created_date_model.value)"),
             ),
             spacing=4
         )
@@ -643,7 +644,8 @@ class DataInfoInspectorSectionHandler(Declarative.Handler):
     def __init__(self, document_controller: DocumentController.DocumentController, display_data_channel: DisplayItem.DisplayDataChannel):
         super().__init__()
 
-        self._created_local_as_string_model = DisplayDataChannelPropertyCommandModel(document_controller, display_data_channel, "created_local_as_string", title=_("Created Local"), command_id="created_local_changed")
+        data_item = display_data_channel.data_item
+        self._created_date_model = Model.PropertyModel[str](document_controller.ui.format_date_time(data_item.created_local, DataPanel.FULL_DATE_TIME_SKELETON) if data_item else None)
         self._size_and_data_format_as_string = DisplayDataChannelPropertyCommandModel(document_controller, display_data_channel, "size_and_data_format_as_string", title=_("Size And Data Format"), command_id="size_and_data_format_changed")
 
         u = Declarative.DeclarativeUI()
@@ -651,7 +653,7 @@ class DataInfoInspectorSectionHandler(Declarative.Handler):
         self.ui_view = u.create_column(
             u.create_row(
                 u.create_label(text=_("Date"), width=60),
-                u.create_label(text="@binding(_created_local_as_string_model.value)", width=240),
+                u.create_label(text="@binding(_created_date_model.value)", width=240),
                 u.create_stretch()
             ),
             u.create_row(
@@ -1164,7 +1166,8 @@ class ImageDataInspectorModel(Observable.Observable):
         self._display_data_channel = display_data_channel
         self._display_item = display_item
 
-        self.info_datetime_model = DisplayDataChannelPropertyCommandModel(document_controller, display_data_channel, "created_local_as_string", title=_("Created Date Time"), command_id="change_created_local_as_string")
+        data_item = display_data_channel.data_item
+        self.info_datetime_model = Model.PropertyModel[str](document_controller.ui.format_date_time(data_item.created_local, DataPanel.FULL_DATE_TIME_SKELETON) if data_item else None)
 
         self.size_and_data_format_model = DisplayDataChannelPropertyCommandModel(document_controller, display_data_channel, "size_and_data_format_as_string", title=_("Size and Data Format"), command_id="change_size_and_data_format_as_string")
 
