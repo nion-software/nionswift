@@ -1968,7 +1968,7 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
 
         def handle_header_tool_tip() -> typing.Optional[str]:
             if display_item := self.display_item:
-                return display_item.tool_tip_str
+                return DataPanel.get_display_item_tool_tip(self.ui, display_item)
             return None
 
         self.__header_canvas_item.on_tool_tip = handle_header_tool_tip
@@ -2119,7 +2119,7 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
 
             def item_tool_tip(self, item: typing.Any) -> typing.Optional[str]:
                 display_item = typing.cast(DisplayItem.DisplayItem, item)
-                return display_item.list_tool_tip_str
+                return DataPanel.get_display_item_tool_tip(self.__ui, display_item)
 
             def context_menu_event(self, context_menu_event: GridFlowCanvasItem.GridFlowCanvasItemContextMenuEvent) -> bool:
                 display_panel = self.__display_panel_ref()

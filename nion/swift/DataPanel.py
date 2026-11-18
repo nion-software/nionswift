@@ -42,6 +42,9 @@ _NDArray = numpy.typing.NDArray[typing.Any]
 
 _ = gettext.gettext
 
+# the UserInterface.format_date_time skeleton for the full date of an item: the weekday, the date, and the time with seconds.
+FULL_DATE_TIME_SKELETON = "yMMMEdjms"
+
 
 """
     The data panel has two parts:
@@ -158,7 +161,7 @@ class DataPanelItemBaseCanvasItem(CanvasItem.AbstractCanvasItem):
 
     @property
     def datetime_str(self) -> str:
-        return self.__display_item.date_for_sorting_local_as_string if self.__display_item else str()
+        return self.__ui.format_date_time(self.date_for_sorting_local, FULL_DATE_TIME_SKELETON)
 
     @property
     def status_str(self) -> str:
@@ -291,6 +294,11 @@ class DataPanelListItem(DataPanelItemBaseCanvasItem):
     def _get_composer(self, composer_cache: CanvasItem.ComposerCache) -> CanvasItem.BaseComposer:
         line_height = self.__font_metrics_fn("11px sans-serif", "M").height
         return DataPanelListItemComposer(self, self.layout_sizing, composer_cache, self._thumbnail, line_height, self.title, self.format_str, self.datetime_str, self.status_str)
+
+
+def get_display_item_tool_tip(ui: UserInterface.UserInterface, display_item: DisplayItem.DisplayItem) -> str:
+    """Return the tool tip of a display item in a browser or a display panel, with its date in the user's locale."""
+    return display_item.get_tool_tip_str(ui.format_date_time(display_item.date_for_sorting_local, FULL_DATE_TIME_SKELETON))
 
 
 def get_detail_date_skeleton(date_local: datetime.datetime, now_local: datetime.datetime) -> str:
@@ -560,7 +568,7 @@ class DataPanel(Panel.Panel):
 
             def item_tool_tip(self, item: typing.Any) -> typing.Optional[str]:
                 display_item = typing.cast(DisplayItem.DisplayItem, item)
-                return display_item.list_tool_tip_str
+                return get_display_item_tool_tip(document_controller.ui, display_item)
 
             def context_menu_event(self, context_menu_event: GridFlowCanvasItem.GridFlowCanvasItemContextMenuEvent) -> bool:
                 display_items = tuple(typing.cast(DisplayItem.DisplayItem, item) for item in context_menu_event.selected_items)
