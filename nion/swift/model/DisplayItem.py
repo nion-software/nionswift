@@ -1274,10 +1274,6 @@ class DisplayDataChannel(Persistence.PersistentObject):
         return self.__data_item
 
     @property
-    def created_local_as_string(self) -> typing.Optional[str]:
-        return self.__data_item.created_local_as_string if self.__data_item else None
-
-    @property
     def size_and_data_format_as_string(self) -> typing.Optional[str]:
         return self.__data_item.size_and_data_format_as_string if self.__data_item else None
 
@@ -3047,23 +3043,11 @@ class DisplayItem(Persistence.PersistentObject):
     def session_id(self, value: typing.Optional[str]) -> None:
         self.__set_cascaded_value("session_id", str(value) if value is not None else str())
 
-    @property
-    def tool_tip_str(self) -> str:
-        return self.get_tool_tip_str(self.date_for_sorting_local_as_string)
-
     def get_tool_tip_str(self, date_str: str) -> str:
         """Return the tool tip of the display item, with date_str as the text of its date."""
         lines = [self.displayed_title, self.size_and_data_format_as_string, self.storage_string, date_str, self.status_str, self.project_str]
         lines = [line for line in lines if line]
         return "\n".join(lines)
-
-    @property
-    def list_tool_tip_str(self) -> str:
-        return self.tool_tip_str
-
-    @property
-    def grid_tool_tip_str(self) -> str:
-        return self.tool_tip_str
 
     def __insert_display_data_channel(self, name: str, before_index: int, display_data_channel: DisplayDataChannel) -> None:
         display_data_channel.increment_display_ref_count(self._display_ref_count)
@@ -3298,10 +3282,6 @@ class DisplayItem(Persistence.PersistentObject):
         created_utc = self.created
         tz_minutes = Utility.local_utcoffset_minutes(created_utc)
         return created_utc + datetime.timedelta(minutes=tz_minutes)
-
-    @property
-    def created_local_as_string(self) -> str:
-        return self.created_local.strftime("%c")
 
     @property
     def is_live(self) -> bool:

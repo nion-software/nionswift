@@ -828,10 +828,6 @@ class DataItem(Persistence.PersistentObject):
         return date_local.strftime("%c")
 
     @property
-    def created_local_as_string(self) -> str:
-        return self.created_local.strftime("%c")
-
-    @property
     def created_local(self) -> datetime.datetime:
         created_utc = self.created
         tz_minutes = Utility.local_utcoffset_minutes(created_utc)
