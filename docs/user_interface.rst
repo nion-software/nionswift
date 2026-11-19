@@ -142,8 +142,8 @@ The data panel restores the chosen browser when the application next starts.
 - **Detail** shows each item on one line, with a small thumbnail, its title, and its date.
 - **Grid** shows each item as a thumbnail with its title below it.
 
+Dates in the browsers and in item tool tips, in the data panel and in display panels, follow the region or locale setting of the operating system.
 The detail browser shows each item's date in a short form which depends on how old the date is.
-The form follows the region or locale setting of the operating system.
 
 - Within the last minute, it shows the time with seconds, which advance while the item is live.
 - Earlier the same day, it shows the time.
@@ -199,6 +199,8 @@ When hovering the cursor over the histogram, the info panel shows the intensity 
 Inspector
 =========
 The Inspector panel (:menuselection:`Window --> Inspector`) shows information and settings for the selected item. The Inspector is split into subsections for specific functions. Clicking the triangle next to the title of a given subsection will expand or hide the subsection.
+
+The created dates in the Inspector follow the region or locale setting of the operating system.
 
 .. image:: graphics/inspector_image.png
     :width: 321
