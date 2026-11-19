@@ -59,7 +59,7 @@ class TestImportExportManagerClass(unittest.TestCase):
         data_item = DataItem.DataItem()
         with contextlib.closing(data_item):
             data_item.created = datetime.datetime(2013, 11, 18, 14, 5, 4, 0)
-            self.assertIsNotNone(data_item.created_local_as_string)
+            self.assertIsNotNone(data_item.date_for_sorting_local_as_string)
 
     def test_sub_area_size_change(self):
         with TestContext.create_memory_context() as test_context:
