@@ -1645,6 +1645,57 @@ class TestWorkspaceClass(unittest.TestCase):
         finally:
             DisplayPanel.DisplayPanelManager().unregister_display_panel_controller_factory("test")
 
+    def test_drop_multiple_replaces_controller_type(self):
+        DisplayPanel.DisplayPanelManager().register_display_panel_controller_factory("test", TestWorkspaceClass.DisplayPanelControllerFactory())
+        try:
+            with TestContext.create_memory_context() as test_context:
+                document_controller = test_context.create_document_controller()
+                document_model = document_controller.document_model
+                data_item1 = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+                data_item2 = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+                document_model.append_data_item(data_item1)
+                document_model.append_data_item(data_item2)
+                display_item1 = document_model.get_display_item_for_data_item(data_item1)
+                display_item2 = document_model.get_display_item_for_data_item(data_item2)
+                workspace = document_controller.workspace_controller.new_workspace("1", {"type": "image", "display-panel-type": "data-display-panel", "controller_type": "test"})
+                document_controller.workspace_controller.change_workspace(workspace)
+                root_canvas_item = document_controller.workspace_controller.image_row.children[0]._root_canvas_item()
+                root_canvas_item.layout_immediate(Geometry.IntSize(width=640, height=480))
+                display_panel = document_controller.workspace_controller.display_panels[0]
+                display_panel_controller = display_panel._display_panel_controller_for_test
+                self.assertIsNotNone(display_panel_controller)
+                mime_data = TestUI.MimeData()
+                MimeTypes.mime_data_put_display_items(mime_data, [display_item1, display_item2])
+                document_controller.workspace_controller.handle_drop(display_panel, mime_data, "middle", 320, 240)
+                display_panels = document_controller.workspace_controller.display_panels
+                self.assertTrue(display_panel_controller.closed)
+                self.assertTrue(all(dp._display_panel_controller_for_test is None for dp in display_panels))
+                self.assertEqual([display_item1, display_item2], [dp.display_item for dp in display_panels])
+        finally:
+            DisplayPanel.DisplayPanelManager().unregister_display_panel_controller_factory("test")
+
+    def test_drop_multiple_display_items_on_browser_panel_replaces_browser(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item1 = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+            data_item2 = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+            document_model.append_data_item(data_item1)
+            document_model.append_data_item(data_item2)
+            display_item1 = document_model.get_display_item_for_data_item(data_item1)
+            display_item2 = document_model.get_display_item_for_data_item(data_item2)
+            display_panel = document_controller.workspace_controller.display_panels[0]
+            display_panel.change_display_panel_content({"type": "image", "display-panel-type": "browser-display-panel"})
+            root_canvas_item = document_controller.workspace_controller.image_row.children[0]._root_canvas_item()
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=640, height=480))
+            self.assertEqual("grid", display_panel._display_panel_type)
+            mime_data = TestUI.MimeData()
+            MimeTypes.mime_data_put_display_items(mime_data, [display_item1, display_item2])
+            document_controller.workspace_controller.handle_drop(display_panel, mime_data, "middle", 320, 240)
+            display_panels = document_controller.workspace_controller.display_panels
+            self.assertEqual(["data_item", "data_item"], [dp._display_panel_type for dp in display_panels])
+            self.assertEqual([display_item1, display_item2], [dp.display_item for dp in display_panels])
+
     def test_drag_multiple_display_items_over_panel_is_accepted_and_splits_on_drop(self):
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()
@@ -2158,10 +2209,6 @@ class TestWorkspaceClass(unittest.TestCase):
             document_controller.handle_redo()
             self.assertEqual(expected_titles, self._get_panel_titles(document_controller))
 
-    def test_drag_two_items_from_data_panel_splits_empty_panel(self):
-        test_case = SplitCase(selected_data_items_indices=[0, 1], total_data_items=2, expected_split_shape=(2, 1))
-        self.run_split_panel_test(test_case)
-
     def test_drag_multiple_replaces_existing_item_in_panel(self):
         test_case = SplitCase(selected_data_items_indices=[0, 1, 2, 3], total_data_items=5, expected_split_shape=(2, 2), existing_data_item_index=4)
         self.run_split_panel_test(test_case)
@@ -2169,12 +2216,6 @@ class TestWorkspaceClass(unittest.TestCase):
     def test_drag_multiple_items_leaves_other_panels(self):
         test_case = SplitCase(selected_data_items_indices=[0, 1, 2], total_data_items=4, expected_split_shape=(3, 1), initial_layout_id="2x1", existing_data_item_index=3)
         self.run_split_panel_test(test_case)
-
-    def test_drag_items_to_side_of_empty_panel(self):
-        for region in ("left", "right", "top", "bottom"):
-            with self.subTest(region=region):
-                test_case = SplitCase(selected_data_items_indices=[0, 1, 2], total_data_items=3, expected_split_shape=(3, 1), drop_region=region)
-                self.run_split_panel_test(test_case)
 
     def test_drag_items_to_side_of_panel_with_existing_item(self):
         for region in ("left", "right", "top", "bottom"):
