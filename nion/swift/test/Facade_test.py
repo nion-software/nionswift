@@ -20,6 +20,9 @@ from nion.swift import Undo
 from nion.swift.model import DataItem
 from nion.swift.model import Graphics
 from nion.swift.test import TestContext
+from nion.ui import Declarative
+from nion.ui import UserInterface
+from nion.utils import Converter
 from nion.utils import Geometry
 
 
@@ -48,6 +51,25 @@ class TestFacadeClass(unittest.TestCase):
             self.assertIsNotNone(api.library)
             self.assertIsNotNone(api.application)
             self.assertIsNotNone(api.create_calibration(1.0, 2.0, "mm"))
+
+    def test_modeless_dialog_shows_a_value_bound_through_a_converter(self):
+        with create_memory_profile_context() as profile_context:
+            profile_context.create_document_controller_with_application()
+            api = Facade.get_api("~1.0", "~1.0")
+            window = api.application.document_windows[0]
+
+            class DialogHandler(Declarative.Handler):
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.value = 3
+                    self.integer_converter = Converter.IntegerToStringConverter()
+                    self.line_edit: UserInterface.LineEditWidget | None = None
+
+            handler = DialogHandler()
+            u = Declarative.DeclarativeUI()
+            line_edit = u.create_line_edit(text="@binding(value, converter=integer_converter)", name="line_edit")
+            window.show_modeless_dialog(u.create_modeless_dialog(line_edit, title="Dialog"), handler=handler)
+            self.assertEqual("3", handler.line_edit.text)
 
     def test_create_data_item_from_data(self):
         with create_memory_profile_context() as profile_context:

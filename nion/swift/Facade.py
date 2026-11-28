@@ -82,7 +82,6 @@ from nion.ui import Dialog
 from nion.ui import DrawingContext
 from nion.ui import UserInterface as UserInterfaceModule
 from nion.ui import Window as UIWindow
-from nion.utils import Converter
 from nion.utils import Geometry
 from nion.utils import Registry
 
@@ -2916,8 +2915,6 @@ class DocumentWindow(metaclass=SharedInstance):
 
     def show_modeless_dialog(self, item: Declarative.UIDescription, handler: typing.Optional[Declarative.HandlerLike] = None) -> None:
         if isinstance(item, dict) and item.get("type") == "modeless_dialog":
-            if handler and not getattr(handler, "get_object_converter", None):
-                getattr(handler, "get_object_converter").get_object_converter = lambda c: ObjectConverter(self, c)
             window = self._document_controller
             assert handler
             dialog = typing.cast(Dialog.ActionDialog, Declarative.construct(window.ui, window, item, handler))
@@ -3855,24 +3852,6 @@ def set_property(api: API_1, pickled_object: typing.Any, name: str, pickled_valu
     object = Unpickler(io.BytesIO(base64.b64decode(pickled_object.encode('utf-8'))), api).load()
     value = Unpickler(io.BytesIO(base64.b64decode(pickled_value.encode('utf-8'))), api).load()
     setattr(object, name, value)
-
-
-class ObjectConverter(Converter.ConverterLike[typing.Any, typing.Any]):
-
-    def __init__(self, item: typing.Any, converter: Converter.ConverterLike[typing.Any, typing.Any]) -> None:
-        self.__converter = converter
-
-    def convert(self, value: typing.Any) -> typing.Any:
-        """ Convert value to string using format string """
-        if value.__class__.__name__ == "Display":
-            value = value._item
-        return self.__converter.convert(value) if self.__converter else value
-
-    def convert_back(self, formatted_value: typing.Any) -> typing.Any:
-        """ Convert string to value using standard int conversion """
-        if formatted_value.__class__.__name__ == "DisplayItem":
-            formatted_value = Display(formatted_value)
-        return self.__converter.convert_back(formatted_value) if self.__converter else formatted_value
 
 
 def runOnThread(api: API_1) -> None:

@@ -19,7 +19,9 @@ from nion.swift import ScriptsDialog
 from nion.swift.model import DataItem
 from nion.swift.model import Profile
 from nion.swift.test import TestContext
+from nion.ui import Declarative
 from nion.ui import UserInterface
+from nion.utils import Converter
 
 
 Facade.initialize()
@@ -54,6 +56,34 @@ class TestScriptsDialogClass(unittest.TestCase):
                 document_controller.periodic()
                 time.sleep(0.01)
             self.assertEqual([(4, 6)], results)
+
+    def test_interactive_script_shows_a_dialog_with_a_value_bound_through_a_converter(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller_with_application()
+
+            class DialogHandler(Declarative.Handler):
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.value = 3
+                    self.integer_converter = Converter.IntegerToStringConverter()
+                    self.line_edit: UserInterface.LineEditWidget | None = None
+
+            handler = DialogHandler()
+
+            # an interactive script runs on its own thread and the API queues each call to the main thread.
+            def script() -> None:
+                api = ScriptsDialog.InteractiveScriptAPIBroker(None).get_api("~1.0")
+                u = Declarative.DeclarativeUI()
+                line_edit = u.create_line_edit(text="@binding(value, converter=integer_converter)", name="line_edit")
+                api.show(u.create_modeless_dialog(line_edit, title="Dialog"), handler)
+
+            script_thread = threading.Thread(target=script, daemon=True)
+            script_thread.start()
+            start_time = time.time()
+            while script_thread.is_alive() and time.time() - start_time < 10.0:
+                document_controller.periodic()
+                time.sleep(0.01)
+            self.assertEqual("3", handler.line_edit.text if handler.line_edit else None)
 
     def test_interactive_script_setting_data_through_data_ref_changes_data_on_main_thread(self):
         with TestContext.create_memory_context() as test_context:

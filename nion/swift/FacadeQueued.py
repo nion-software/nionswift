@@ -129,10 +129,6 @@ def call_method(target, method_name, *args, **kwargs):
     object = convert_from_facade(target)
     args = convert_from_facade(args)
     kwargs = convert_from_facade(kwargs)
-    if method_name == "show_modeless_dialog":
-        handler = kwargs.get("handler")
-        if handler:
-            handler.get_object_converter = lambda c: ObjectConverter(target, c)
     result = getattr(object, method_name)(*args, **kwargs)
     return result
 
@@ -150,29 +146,6 @@ def get_property(target, property_name):
 def set_property(target, property_name, value):
     return setattr(target._proxy, property_name, value)
 
-
-class ObjectConverter:
-    """ Convert between int value and formatted string. """
-
-    def __init__(self, item, converter):
-        """ format specifies int to string conversion """
-        self.__queue_task = item._queue_task
-        self.__converter = converter
-
-    def convert(self, value):
-        """ Convert value to string using format string """
-        if value.__class__.__name__ == "Display":
-            value = value._item
-        return self.__converter.convert(value) if self.__converter else value
-
-    def convert_back(self, formatted_value):
-        """ Convert string to value using standard int conversion """
-        if formatted_value.__class__.__name__ == "DisplayItem":
-            from nion.swift import Facade
-            formatted_value = Facade.Display(formatted_value)
-            formatted_value = Display(formatted_value, None)
-            formatted_value._queue_task = self.__queue_task
-        return self.__converter.convert_back(formatted_value) if self.__converter else formatted_value
 
 ### the section below is copied from PlugIns/Connection/NionLib/nionlib/Classes.py
 
