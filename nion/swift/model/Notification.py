@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # standard libraries
-# None
+import functools
 
 # third party libraries
 # None
@@ -69,10 +69,17 @@ class NotificationSource(NotificationSourceLike):
     def __init__(self) -> None:
         self.notify_event = Event.Event()
         self.notifications: typing.List[Notification] = list()
+        self.__dismiss_listeners: dict[Notification, Event.EventListener] = dict()
 
     def notify(self, notification: Notification) -> None:
         self.notifications.append(notification)
+        self.__dismiss_listeners[notification] = notification.dismiss_event.listen(functools.partial(self.__notification_dismissed, notification))
         self.notify_event.fire(notification)
+
+    def __notification_dismissed(self, notification: Notification) -> None:
+        self.__dismiss_listeners.pop(notification, None)
+        if notification in self.notifications:
+            self.notifications.remove(notification)
 
 
 _notification_source = NotificationSource()
