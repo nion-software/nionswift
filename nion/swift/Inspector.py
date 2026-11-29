@@ -23,7 +23,6 @@ from nion.swift import DataItemThumbnailWidget
 from nion.swift import DisplayPanel
 from nion.swift import EntityBrowser
 from nion.swift import GraphicsInspector
-from nion.swift import MimeTypes
 from nion.swift import Panel
 from nion.swift import Undo
 from nion.swift.model import Changes
@@ -2818,43 +2817,6 @@ class DisplayInspector(Widgets.CompositeWidgetBase):
     def focus_default(self) -> None:
         if self.__focus_default:
             self.__focus_default()
-
-
-class DeclarativeImageChooserConstructor:
-
-    def __init__(self, app: Application.Application) -> None:
-        self.__app = app
-
-    def construct(self, d_type: str, ui: UserInterface.UserInterface, window: typing.Optional[Window.Window], d: Declarative.UIDescription, handler: Declarative.HandlerLike, finishes: typing.List[typing.Callable[[], None]]) -> typing.Optional[UserInterface.Widget]:
-        if d_type == "image_chooser":
-            properties = Declarative.construct_sizing_properties(d)
-            thumbnail_source = DataItemThumbnailWidget.DataItemThumbnailSource(ui, window=window)
-
-            def drop_mime_data(mime_data: UserInterface.MimeData, x: int, y: int) -> str:
-                document_model = self.__app.document_model
-                display_item = MimeTypes.mime_data_get_display_item(mime_data, document_model)
-                if display_item:
-                    thumbnail_source.display_item = display_item
-                    if display_item:
-                        return "copy"
-                return "ignore"
-
-            def data_item_delete() -> None:
-                thumbnail_source.display_item = None
-
-            widget = DataItemThumbnailWidget.ThumbnailWidget(ui, thumbnail_source, properties=properties)
-            widget.on_drag = widget.drag
-            widget.on_drop_mime_data = drop_mime_data
-            widget.on_delete = data_item_delete
-
-            if handler:
-                Declarative.connect_name(widget, d, handler)
-                Declarative.connect_reference_value(thumbnail_source, d, handler, "display_item", finishes)
-                Declarative.connect_attributes(widget, d, handler, finishes)
-
-            return widget
-
-        return None
 
 
 class CroppedOverlayGraphicCanvasItemComposer(CanvasItem.BaseComposer):

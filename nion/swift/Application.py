@@ -315,7 +315,6 @@ class Application(UIApplication.BaseApplication):
 
         self.__menu_handlers: typing.List[typing.Callable[[DocumentController.DocumentController], None]] = []
 
-        Registry.register_component(Inspector.DeclarativeImageChooserConstructor(self), {"declarative_constructor"})
         Registry.register_component(Inspector.DeclarativeDataSourceChooserConstructor(self), {"declarative_constructor"})
         Registry.register_component(Inspector.DeclarativeTextPushButtonWidgetConstructor(self), {"declarative_constructor"})
         Registry.register_component(Inspector.DeclarativeColorChooserConstructor(self), {"declarative_constructor"})
