@@ -1600,25 +1600,23 @@ class TestSymbolicClass(unittest.TestCase):
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()
             document_model = document_controller.document_model
-            # in order to make this test go fast, attach the call_soon event here
-            # and handle it, setting the continue event at the same time.
-            # this must go before the document controller is created since call_soon
-            # is a 'fire_any' style event, meaning that only the first handler takes
-            # it. we return False to let the document controller eventually handle it.
-            continue_event = threading.Event()
-            def do_call_soon():
-                continue_event.set()
-                return False
-            listener = document_model.call_soon_event.listen(do_call_soon)
             data_item = DataItem.DataItem(numpy.zeros((2, 2)))
             document_model.append_data_item(data_item)
             computation1 = document_model.create_computation()
             computation1.create_input_item("src_xdata", Symbolic.make_item(data_item, type="xdata"))
             computation1.processing_id = "compute_error"
+            # listeners such as the computation inspector expect the error text to change on the main thread.
+            error_text_threads = list()
+
+            def property_changed(name: str) -> None:
+                if name == "error_text":
+                    error_text_threads.append(threading.current_thread())
+
+            property_changed_listener = computation1.property_changed_event.listen(property_changed)
             document_model.append_computation(computation1)
-            continue_event.wait(10.0)
-            listener.close()
-            document_controller.periodic()
+            document_model.recompute_all()
+            self.assertTrue(computation1.error_text)
+            self.assertEqual([threading.main_thread()], error_text_threads)
 
     def test_computation_error_clear_initial_computation_flag(self):
         Symbolic.register_computation_type("compute_error", self.ComputeExecError)
@@ -1660,7 +1658,9 @@ class TestSymbolicClass(unittest.TestCase):
             computation1.create_input_item("src_xdata", Symbolic.make_item(data_item, type="xdata"))
             computation1.processing_id = "compute_delayed_error"
             document_model.append_computation(computation1)
-            started_event.wait(5)
+            # wait for the computation to start
+            document_controller.periodic()
+            self.assertTrue(started_event.wait(5))
             # computation will be in execute now
             document_model.remove_computation(computation1)
             # now let the computation finish
