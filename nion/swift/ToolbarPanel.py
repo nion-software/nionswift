@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 # standard libraries
+import functools
 import gettext
 import typing
 
@@ -25,6 +26,15 @@ if typing.TYPE_CHECKING:
     from nion.swift.model import Persistence
 
 _ = gettext.gettext
+
+
+@functools.cache
+def _load_icon_data(icon_png: bytes) -> DrawingContext.RGBA32Type | None:
+    """Return the decoded icon image, which every toolbar shares, so that a new window does not decode its icons again. The image is read only."""
+    icon_data = CanvasItem.load_rgba_data_from_bytes(icon_png)
+    if icon_data is not None:
+        icon_data.flags.writeable = False
+    return icon_data
 
 
 class ToolModeToolbarWidget(Declarative.Handler):
@@ -57,7 +67,7 @@ class ToolModeToolbarWidget(Declarative.Handler):
                 tool_tip += f" ({key_shortcut})"
             modes.append(tool_id)
             assert icon_png is not None
-            icon_data = CanvasItem.load_rgba_data_from_bytes(icon_png)
+            icon_data = _load_icon_data(icon_png)
             icon_property = "icon_" + tool_id
             setattr(self, icon_property, icon_data)
             radio_button = u.create_radio_button(icon=f"@binding({icon_property})", value=i,
@@ -119,7 +129,7 @@ class ActionTableToolbarWidget(Declarative.Handler):
         action_identifier = action_id.replace(".", "_")
         icon_png = getattr(action, "action_command_icon_png", None)
         if icon_png is not None:
-            icon_data = CanvasItem.load_rgba_data_from_bytes(icon_png)
+            icon_data = _load_icon_data(icon_png)
         else:
             icon_data = numpy.full((48, 64), 0x00FFFFFF, dtype=numpy.uint32)
             icon_data[8:40, 8:56] = 0xFFC0C0C0
