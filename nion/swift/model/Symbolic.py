@@ -2476,12 +2476,12 @@ class Computation(Persistence.PersistentObject):
         modified_state = self.modified_state
         self._set_persistent_property_value("error_text", value)
         self.modified_state = modified_state
+        if self.__error_notification:
+            self.__error_notification.dismiss()
+            self.__error_notification = None
         if value:
             self.__error_notification = ComputationErrorNotification(self)
             Notification.notify(self.__error_notification)
-        elif self.__error_notification:
-            self.__error_notification.dismiss()
-            self.__error_notification = None
 
     @property
     def error_stack_trace(self) -> str:

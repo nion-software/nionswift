@@ -1634,6 +1634,23 @@ class TestSymbolicClass(unittest.TestCase):
         computations = [notification.computation for notification in Notification._notification_source.notifications if isinstance(notification, Symbolic.ComputationErrorNotification)]
         self.assertNotIn(computation1, computations)
 
+    def test_changed_computation_error_replaces_its_error_notification(self):
+        # the user sees only the current error of a computation.
+        with TestContext.create_memory_context() as test_context:
+            document_model = test_context.create_document_model()
+            data_item = DataItem.DataItem(numpy.zeros((2, 2)))
+            document_model.append_data_item(data_item)
+            computation = document_model.create_computation(Symbolic.xdata_expression("a.xdata + undefined_one"))
+            computation.create_input_item("a", Symbolic.make_item(data_item))
+            computed_data_item = DataItem.DataItem(numpy.zeros((2, 2)))
+            document_model.append_data_item(computed_data_item)
+            document_model.set_data_item_computation(computed_data_item, computation)
+            document_model.recompute_all()
+            computation.expression = Symbolic.xdata_expression("a.xdata + undefined_two")
+            document_model.recompute_all()
+            error_notifications = [notification for notification in Notification._notification_source.notifications if isinstance(notification, Symbolic.ComputationErrorNotification) and notification.computation == computation]
+            self.assertEqual([computation.error_text], [notification.text for notification in error_notifications])
+
     def test_computation_error_clear_initial_computation_flag(self):
         Symbolic.register_computation_type("compute_error", self.ComputeExecError)
         with TestContext.create_memory_context() as test_context:
