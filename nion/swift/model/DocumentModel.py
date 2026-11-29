@@ -601,6 +601,9 @@ class DocumentModel(Observable.Observable, ReferenceCounting.ReferenceCounted, D
         # only accessible from main thread.
         self.__computation_tasks = dict[Symbolic.Computation, asyncio.Task[typing.Any]]()
 
+        # set while recompute_all runs, to end the wait between updates of a computation early.
+        self.__computation_throttle_released = asyncio.Event()
+
         self.__call_soon_queue: typing.List[typing.Callable[[], None]] = list()
         self.__call_soon_queue_lock = threading.RLock()
 
@@ -1586,15 +1589,20 @@ class DocumentModel(Observable.Observable, ReferenceCounting.ReferenceCounted, D
         return Symbolic.Computation(expression)
 
     def recompute_all(self) -> None:
-        while self.event_loop and self.__computation_tasks:
-            self.event_loop.stop()
-            self.event_loop.run_forever()
+        """Run the event loop until each computation has finished, without waiting between updates of a computation."""
+        self.__computation_throttle_released.set()
+        try:
+            while self.event_loop and self.__computation_tasks:
+                self.event_loop.run_until_complete(asyncio.wait(list(self.__computation_tasks.values())))
+        finally:
+            self.__computation_throttle_released.clear()
 
     def _start_computation(self, computation: Symbolic.Computation) -> None:
         # start the computation asynchronously.
         # this is only called on the main thread, so state can be managed without locks or races.
 
-        async def run_computation(event_loop: asyncio.AbstractEventLoop, computation_thread_pool_executor: concurrent.futures.ThreadPoolExecutor, computation: Symbolic.Computation) -> None:
+        async def run_computation(event_loop: asyncio.AbstractEventLoop, computation_thread_pool_executor: concurrent.futures.ThreadPoolExecutor, computation: Symbolic.Computation,
+                                  throttle_released: asyncio.Event) -> None:
             # this runs on the main thread
             # run the computation execute on a thread by calling computation.async_evaluate
             # then commit the result in the same thread as this function is called (the main thread).
@@ -1613,8 +1621,9 @@ class DocumentModel(Observable.Observable, ReferenceCounting.ReferenceCounted, D
                         computation_executor.mark_initial_computation_complete()
                         computation_executor.close()
                 # by putting this before the break from the loop, we ensure that the computation is not run too often.
-                # otherwise the computation may run, finish, and be requested again faster than the sleep time.
-                await asyncio.sleep(0.1)
+                # otherwise the computation may run, finish, and be requested again faster than the delay.
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(throttle_released.wait(), 0.1)
                 # if the computation is not set to auto update, then only run it once, even if it needs an update again by the time it finishes.
                 if not computation.auto_update:
                     break
@@ -1623,7 +1632,7 @@ class DocumentModel(Observable.Observable, ReferenceCounting.ReferenceCounted, D
         if computation not in self.__computation_tasks:
             # only start another computation if one is not already running or pending.
             # schedule the computation to be run via run_computation on the main thread via the event loop.
-            computation_task = self.event_loop.create_task(run_computation(self.event_loop, self.__computation_thread_pool_executor, computation))
+            computation_task = self.event_loop.create_task(run_computation(self.event_loop, self.__computation_thread_pool_executor, computation, self.__computation_throttle_released))
             self.__computation_tasks[computation] = computation_task
 
             def discard_task(document_model_ref: weakref.ReferenceType[DocumentModel], computation: Symbolic.Computation, computation_task: asyncio.Task[typing.Any]) -> None:
