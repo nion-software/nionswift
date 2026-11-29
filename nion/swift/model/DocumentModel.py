@@ -686,6 +686,10 @@ class DocumentModel(Observable.Observable, ReferenceCounting.ReferenceCounted, D
             self.event_loop.stop()
             self.event_loop.run_forever()
 
+        # shut down the computation thread pool without waiting, and cancel the executes which have not started. a thread which
+        # is still running an execute exits when the execute finishes.
+        self.__computation_thread_pool_executor.shutdown(wait=False, cancel_futures=True)
+
         # r_vars
         MappedItemManager().unregister_document(self)
 

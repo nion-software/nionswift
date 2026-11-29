@@ -4,6 +4,7 @@ import copy
 import functools
 import gc
 import random
+import threading
 import time
 import typing
 import unittest
@@ -61,6 +62,21 @@ class TestDocumentModelClass(unittest.TestCase):
             document_model.remove_data_item(data_item1)
             self.assertFalse(data_item1 in document_model.data_items)
             self.assertTrue(data_item2 in document_model.data_items)
+
+    def test_closing_document_model_releases_its_computation_threads(self):
+        # a session which opens one project after another must not keep the computation threads of each one.
+        threads_before = set(threading.enumerate())
+        with TestContext.create_memory_context() as test_context:
+            document_model = test_context.create_document_model()
+            data_item = DataItem.DataItem(numpy.zeros((2, 2)))
+            document_model.append_data_item(data_item)
+            display_item = document_model.get_display_item_for_data_item(data_item)
+            document_model.get_invert_new(display_item, data_item)
+            document_model.recompute_all()
+        new_threads = set(threading.enumerate()) - threads_before
+        for thread in new_threads:
+            thread.join(1.0)
+        self.assertEqual(set(), {thread for thread in new_threads if thread.is_alive()})
 
     def test_removing_data_item_should_remove_from_groups_too(self):
         with TestContext.create_memory_context() as test_context:
