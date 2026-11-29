@@ -31,15 +31,22 @@ from nion.swift.model import Symbolic
 from nion.ui import TestUI
 from nion.utils import Event
 from nion.utils import ReferenceCounting
+from nion.utils import Registry
+
+
+# the components which were registered when the test began, so that end_leaks can find those which the test left registered.
+_components_registered_before_test: set[object] = set()
 
 
 def begin_leaks() -> None:
+    global _components_registered_before_test
     # a test which failed before end_leaks leaves objects frozen, so release and collect them first.
     if gc.get_freeze_count():
         gc.unfreeze()
         gc.collect()
     # freeze the existing objects so that the collection in end_leaks visits only those which the test creates.
     gc.freeze()
+    _components_registered_before_test = set(Registry.ComponentManager()._component_types)
     Cache.ThumbnailCache.count = 0
     NDataHandler.NDataHandler.count = 0
     HDF5Handler.HDF5Handler.count = 0
@@ -69,6 +76,7 @@ def end_leaks(test_case: unittest.TestCase) -> None:
     test_case.assertEqual(0, ReferenceCounting.ReferenceCounted.count)
     test_case.assertEqual(0, DisplayItem.DisplayValues._count)
     test_case.assertEqual(0, Changes.UndeleteLog.count)
+    test_case.assertEqual(set(), set(Registry.ComponentManager()._component_types) - _components_registered_before_test)
     # the next assert is very aggressive, particularly difficult to satisfy with async/threading (histogram).
     # test_case.assertEqual(0, DataItem.DataItem._data_count)
 
