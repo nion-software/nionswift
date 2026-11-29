@@ -33,6 +33,12 @@ from nion.utils import ReferenceCounting
 
 
 def begin_leaks() -> None:
+    # a test which failed before end_leaks leaves objects frozen, so release and collect them first.
+    if gc.get_freeze_count():
+        gc.unfreeze()
+        gc.collect()
+    # freeze the existing objects so that the collection in end_leaks visits only those which the test creates.
+    gc.freeze()
     Cache.ThumbnailCache.count = 0
     NDataHandler.NDataHandler.count = 0
     HDF5Handler.HDF5Handler.count = 0
@@ -48,6 +54,8 @@ def begin_leaks() -> None:
 
 def end_leaks(test_case: unittest.TestCase) -> None:
     gc.collect()  # force garbage collection before checking counts
+    # unfreeze before the checks, so that a failing check does not leave the earlier objects frozen.
+    gc.unfreeze()
     test_case.assertEqual(0, Symbolic.BoundItemBase.count)
     test_case.assertEqual(0, Cache.ThumbnailCache.count)
     test_case.assertEqual(0, NDataHandler.NDataHandler.count)
