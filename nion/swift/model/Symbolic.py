@@ -2230,6 +2230,10 @@ class Computation(Persistence.PersistentObject):
         self.is_deleted = False
 
     def close(self) -> None:
+        # the error notification can no longer open this computation for editing, and it would keep its document in memory.
+        if self.__error_notification:
+            self.__error_notification.dismiss()
+            self.__error_notification = None
         self.__variable_changed_event_listeners = typing.cast(typing.Any, None)
         self.__variable_base_item_inserted_event_listeners = typing.cast(typing.Any, None)
         self.__variable_base_item_removed_event_listeners = typing.cast(typing.Any, None)

@@ -25,6 +25,7 @@ from nion.swift import Facade
 from nion.swift.model import DataItem
 from nion.swift.model import DocumentModel
 from nion.swift.model import Graphics
+from nion.swift.model import Notification
 from nion.swift.model import Symbolic
 from nion.swift.model import Utility
 from nion.swift.test import TestContext
@@ -1617,6 +1618,21 @@ class TestSymbolicClass(unittest.TestCase):
             document_model.recompute_all()
             self.assertTrue(computation1.error_text)
             self.assertEqual([threading.main_thread()], error_text_threads)
+
+    def test_closing_document_dismisses_error_notification_of_its_computation(self):
+        # the notification of a closed project cannot open its computation, and it would keep the project in memory.
+        Symbolic.register_computation_type("compute_error", self.ComputeExecError)
+        with TestContext.create_memory_context() as test_context:
+            document_model = test_context.create_document_model()
+            data_item = DataItem.DataItem(numpy.zeros((2, 2)))
+            document_model.append_data_item(data_item)
+            computation1 = document_model.create_computation()
+            computation1.create_input_item("src_xdata", Symbolic.make_item(data_item, type="xdata"))
+            computation1.processing_id = "compute_error"
+            document_model.append_computation(computation1)
+            document_model.recompute_all()
+        computations = [notification.computation for notification in Notification._notification_source.notifications if isinstance(notification, Symbolic.ComputationErrorNotification)]
+        self.assertNotIn(computation1, computations)
 
     def test_computation_error_clear_initial_computation_flag(self):
         Symbolic.register_computation_type("compute_error", self.ComputeExecError)
