@@ -57,7 +57,6 @@ from nion.utils import Stream
 from nion.utils import Validator
 
 if typing.TYPE_CHECKING:
-    from nion.swift import Application
     from nion.swift import DocumentController
     from nion.swift.model import Persistence
     from nion.data import DataAndMetadata
@@ -2943,9 +2942,6 @@ class CroppedOverlayCanvasItem(CanvasItem.CanvasItemComposition):
 
 class DeclarativeDataSourceChooserConstructor:
 
-    def __init__(self, app: Application.Application) -> None:
-        self.__app = app
-
     def construct(self, d_type: str, ui: UserInterface.UserInterface, window: typing.Optional[Window.Window], d: Declarative.UIDescription, handler: Declarative.HandlerLike, finishes: typing.List[typing.Callable[[], None]]) -> typing.Optional[UserInterface.Widget]:
         if d_type == "data_source_chooser":
             properties = Declarative.construct_sizing_properties(d)
@@ -2982,9 +2978,6 @@ class DeclarativeDataSourceChooserConstructor:
 
 
 class DeclarativeTextPushButtonWidgetConstructor:
-    def __init__(self, app: Application.Application) -> None:
-        self.__app = app
-
     def construct(self, d_type: str, ui: UserInterface.UserInterface, window: typing.Optional[Window.Window], d: Declarative.UIDescription, handler: Declarative.HandlerLike, finishes: typing.List[typing.Callable[[], None]]) -> typing.Optional[UserInterface.Widget]:
         if d_type == "nionswift.text_push_button":
             text = d.get("text", "")
@@ -3002,9 +2995,6 @@ class DeclarativeTextPushButtonWidgetConstructor:
 
 
 class DeclarativeColorChooserConstructor:
-    def __init__(self, app: Application.Application) -> None:
-        self.__app = app
-
     def construct(self, d_type: str, ui: UserInterface.UserInterface, window: typing.Optional[Window.Window], d: Declarative.UIDescription, handler: Declarative.HandlerLike, finishes: typing.List[typing.Callable[[], None]]) -> typing.Optional[UserInterface.Widget]:
         if d_type == "nionswift.color_chooser":
             widget = Widgets.ColorPushButtonWidget(ui)

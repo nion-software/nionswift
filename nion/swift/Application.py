@@ -315,9 +315,13 @@ class Application(UIApplication.BaseApplication):
 
         self.__menu_handlers: typing.List[typing.Callable[[DocumentController.DocumentController], None]] = []
 
-        Registry.register_component(Inspector.DeclarativeDataSourceChooserConstructor(self), {"declarative_constructor"})
-        Registry.register_component(Inspector.DeclarativeTextPushButtonWidgetConstructor(self), {"declarative_constructor"})
-        Registry.register_component(Inspector.DeclarativeColorChooserConstructor(self), {"declarative_constructor"})
+        # whether initialize registered this application, so that deinitialize unregisters it only then.
+        self.__is_registered = False
+
+        # the declarative constructors of the inspector, which deinitialize unregisters.
+        self.__declarative_constructors = [Inspector.DeclarativeDataSourceChooserConstructor(), Inspector.DeclarativeTextPushButtonWidgetConstructor(), Inspector.DeclarativeColorChooserConstructor()]
+        for declarative_constructor in self.__declarative_constructors:
+            Registry.register_component(declarative_constructor, {"declarative_constructor"})
 
         workspace_manager = Workspace.WorkspaceManager()
         workspace_manager.register_panel(SessionPanel.SessionPanel, "session-panel", _("Session"), ["left", "right"], "right", {"min-width": 320, "height": 80})
@@ -421,12 +425,18 @@ class Application(UIApplication.BaseApplication):
             else:
                 logging.info("NOT Loading color maps from " + str(color_maps_dir) + " (missing)")
         Registry.register_component(self, {"application"})
+        self.__is_registered = True
 
     def deinitialize(self) -> None:
         # shut down hardware source manager, unload plug-ins, and really exit ui
         NotificationDialog.close_notification_dialog()
         NotificationDialog._app = None
-        Registry.unregister_component(self, {"application"})
+        if self.__is_registered:
+            Registry.unregister_component(self, {"application"})
+            self.__is_registered = False
+        for declarative_constructor in self.__declarative_constructors:
+            Registry.unregister_component(declarative_constructor, {"declarative_constructor"})
+        self.__declarative_constructors = list()
         if self.__profile:
             self.__profile.close()
             self.__profile = None

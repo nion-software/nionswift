@@ -1,5 +1,6 @@
 # system libraries
 import asyncio
+import functools
 import gc
 import json
 import logging
@@ -81,13 +82,22 @@ def convert_tuples_to_lists(i: typing.Any) -> typing.Any:
     return i
 
 
+def _deinitialize_application(app: Application.Application) -> None:
+    """Deinitialize an application which a test created, and leave its profile to the profile context which owns it."""
+    app._set_profile_for_test(None)
+    app.deinitialize()
+
+
 class TestSetup:
     def __init__(self, set_global: bool = False) -> None:
         self.app = Application.Application(TestUI.UserInterface(), set_global=set_global)
+        # the finalizer must not refer to self, so it reaches the application through this local.
+        app = self.app
         event_loop = asyncio.new_event_loop()
         asyncio.set_event_loop(event_loop)
 
         def finalize() -> None:
+            _deinitialize_application(app)
             event_loop.stop()
             event_loop.run_forever()
             asyncio.set_event_loop(None)
@@ -216,6 +226,7 @@ class MemoryProfileContext:
 
     def create_document_controller_with_application(self, *, auto_close: bool = True) -> DocumentController.DocumentController:
         app = Application.Application(self.__ui, set_global=False)
+        self.__items_exit.append(functools.partial(_deinitialize_application, app))
         document_model = self.create_document_model(auto_close=False)
         document_controller = app.create_document_controller(document_model, "library")
         if auto_close:
@@ -226,6 +237,7 @@ class MemoryProfileContext:
 
     def create_application(self) -> Application.Application:
         app = Application.Application(self.__ui, set_global=False)
+        self.__items_exit.append(functools.partial(_deinitialize_application, app))
         self.__app = app  # hold a reference
         return app
 
@@ -315,6 +327,7 @@ class FileProfileContext:
 
     def create_document_controller_with_application(self, *, auto_close: bool = True) -> DocumentController.DocumentController:
         app = Application.Application(self.__ui, set_global=False)
+        self.__items_exit.append(functools.partial(_deinitialize_application, app))
         document_model = self.create_document_model(auto_close=False)
         document_controller = app.create_document_controller(document_model, "library")
         if auto_close:
