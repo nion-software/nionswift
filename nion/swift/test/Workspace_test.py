@@ -1424,12 +1424,17 @@ class TestWorkspaceClass(unittest.TestCase):
             document_controller.workspace_controller.display_panels[1].set_display_item(display_item2)
             self.assertEqual(document_controller.workspace_controller.display_panels[0].display_item, display_item1)
             self.assertEqual(document_controller.workspace_controller.display_panels[1].display_item, display_item2)
-            # simulate drag. data_item2 in right panel swaps with data_item1 in left panel.
+            # drag the header of the right panel onto the middle of the left panel, which swaps their display items.
+            # on_drag_pressed starts the drag as the header does when the mouse moves. TestUI does not carry out the drag,
+            # so the test builds the mime data which the header drag builds, drops it on the left panel, and finishes the
+            # drag on the right panel with the action which the drop returns.
+            source_display_panel = document_controller.workspace_controller.display_panels[1]
+            source_display_panel.header_canvas_item.on_drag_pressed()
             mime_data = self._test_setup.app.ui.create_mime_data()
             MimeTypes.mime_data_put_display_item(mime_data, display_item2)
-            document_controller.replaced_display_panel_content_flag = True  # this would get set by the drag command
-            document_controller.workspace_controller.handle_drop(document_controller.workspace_controller.display_panels[0], mime_data, "middle", 160, 240)
-            document_controller.workspace_controller.display_panels[1]._drag_finished(document_controller, "move")
+            MimeTypes.mime_data_put_panel(mime_data, None, source_display_panel.save_contents())
+            action = document_controller.workspace_controller.handle_drop(document_controller.workspace_controller.display_panels[0], mime_data, "middle", 160, 240)
+            source_display_panel._drag_finished(document_controller, action)
             self.assertEqual(document_controller.workspace_controller.display_panels[0].display_item, display_item2)
             self.assertEqual(document_controller.workspace_controller.display_panels[1].display_item, display_item1)
             self.assertEqual(document_controller.workspace_controller.display_panels[0].display_item.data_item, data_item2)
