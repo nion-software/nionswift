@@ -449,10 +449,11 @@ def _format_print_text(values: typing.Sequence[object], sep: str | None, end: st
 
 
 class RunScriptDialog(Dialog.ActionDialog):
+    """A modeless dialog to run a single script, displaying its output and any prompts it makes."""
 
     def __init__(self, document_controller: "DocumentController.DocumentController"):
         ui = document_controller.ui
-        super().__init__(ui, _("Scripts"), parent_window=document_controller, persistent_id="ScriptsDialog")
+        super().__init__(ui, _("Scripts"), parent_window=document_controller)
 
         self.ui = ui
         self.document_controller = document_controller
