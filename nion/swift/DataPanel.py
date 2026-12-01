@@ -443,16 +443,12 @@ class DataPanelDetailItem(DataPanelItemBaseCanvasItem):
 class DataPanelGridItemComposer(CanvasItem.BaseComposer):
     def __init__(self, canvas_item: CanvasItem.AbstractCanvasItem, layout_sizing: CanvasItem.Sizing,
                  cache: CanvasItem.ComposerCache, ui_settings: UISettings.UISettings,
-                 thumbnail: typing.Optional[Bitmap.Bitmap], line_height: int, displayed_title: str, format_str: str,
-                 datetime_str: str, status_str: str, draw_label: bool) -> None:
+                 thumbnail: typing.Optional[Bitmap.Bitmap], line_height: int, displayed_title: str, draw_label: bool) -> None:
         super().__init__(canvas_item, layout_sizing, cache)
         self.__ui_settings = ui_settings
         self.__bitmap = thumbnail
         self.__line_height = line_height
         self.__displayed_title = displayed_title
-        self.__format_str = format_str
-        self.__datetime_str = datetime_str
-        self.__status_str = status_str
         self.__draw_label = draw_label
 
     def _repaint(self, drawing_context: DrawingContext.DrawingContext, canvas_bounds: Geometry.IntRect, composer_cache: CanvasItem.ComposerCache) -> None:
@@ -491,7 +487,7 @@ class DataPanelGridItem(DataPanelItemBaseCanvasItem):
     def _get_composer(self, composer_cache: CanvasItem.ComposerCache) -> CanvasItem.BaseComposer:
         # return CanvasItem.EmptyCanvasItemComposer(self, self.layout_sizing, composer_cache)
         line_height = self.__ui_settings.get_font_metrics("11px sans-serif", "M").height
-        return DataPanelGridItemComposer(self, self.layout_sizing, composer_cache, self.__ui_settings, self._thumbnail, line_height, self.title, self.format_str, self.datetime_str, self.status_str, self.__draw_label)
+        return DataPanelGridItemComposer(self, self.layout_sizing, composer_cache, self.__ui_settings, self._thumbnail, line_height, self.title, self.__draw_label)
 
 
 class DataPanelUISettings(UISettings.UISettings):
