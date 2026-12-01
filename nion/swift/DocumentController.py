@@ -3418,8 +3418,8 @@ class OpenRunScriptsAction(Window.Action):
     # and is useful to call from a script.
     def execute(self, context: Window.ActionContext) -> Window.ActionResult:
         window = typing.cast(DocumentController, context.window)
-        interactive_dialog = ScriptsDialog.RunScriptDialog(window)
-        interactive_dialog.show()
+        interactive_dialog = ScriptsDialog.ScriptsDialog(window)
+        # interactive_dialog.show()
         if script_path := context.parameters.get("script_path", str()):
             interactive_dialog.run_script(script_path)
         return Window.ActionResult(Window.ActionStatus.FINISHED)
