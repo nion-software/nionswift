@@ -19,9 +19,11 @@ from nion.swift import ScriptsDialog
 from nion.swift.model import DataItem
 from nion.swift.model import Profile
 from nion.swift.test import TestContext
+from nion.ui import CanvasItem
 from nion.ui import Declarative
 from nion.ui import UserInterface
 from nion.utils import Converter
+from nion.utils import Geometry
 
 
 Facade.initialize()
@@ -709,6 +711,87 @@ class TestScriptsDialogClass(unittest.TestCase):
                         self.assertEqual(["other.py"], [item.basename for item in dialog.scripts_list_widget.items])
                     finally:
                         dialog.close()
+                finally:
+                    document_controller.close()
+            finally:
+                app._set_profile_for_test(None)
+
+    def test_favourite_folder_shows_subfolders_that_open_only_when_including_subfolders(self):
+        with TestContext.MemoryProfileContext() as profile_context, tempfile.TemporaryDirectory() as directory_str:
+            app = self._test_setup.app
+            directory = pathlib.Path(directory_str)
+            (directory / "top.py").write_text("print('hay')\n")
+            (directory / "sub" / "inner").mkdir(parents=True)
+            (directory / "sub" / "sub.py").write_text("print('hay')\n")
+            (directory / "sub" / "inner" / "inner.py").write_text("print('hay')\n")
+            (directory / "__pycache__").mkdir()
+            # folders without scripts at any depth are not shown, while one with scripts only in a subfolder is.
+            (directory / "empty").mkdir()
+            (directory / "empty" / "notes.txt").write_text("hay\n")
+            (directory / "nested_empty" / "inner").mkdir(parents=True)
+            (directory / "nested_empty" / "inner" / "notes.txt").write_text("hay\n")
+            (directory / "package").mkdir()
+            (directory / "package" / "__init__.py").write_text("print('hay')\n")
+            (directory / "outer" / "deep").mkdir(parents=True)
+            (directory / "outer" / "deep" / "deep.py").write_text("print('hay')\n")
+            try:
+                document_model = profile_context.create_document_model(auto_close=False)
+                profile_context.profile.append_script_item(Profile.FolderScriptItem(directory, is_closed=False))
+                app._set_profile_for_test(profile_context.profile)
+                document_controller = app.create_document_controller(document_model, "library")
+                try:
+                    dialog = ScriptsDialog.ScriptsDialog(document_controller)
+                    try:
+                        list_widget = dialog.favourites_list_widget
+                        dialog.favourites_include_subfolders = False
+                        self.assertEqual([directory.name, "top.py"], [item.basename for item in list_widget.items])
+                        dialog.favourites_include_subfolders = True
+                        self.assertEqual([directory.name, "outer", "sub", "top.py"], [item.basename for item in list_widget.items])
+                        # open the subfolder by clicking its triangle.
+                        sub_item = list_widget.items[2]
+                        dialog.favourites_delegate.mouse_pressed_in_item(2, Geometry.IntPoint(x=sub_item.indent + 1, y=0), CanvasItem.KeyboardModifiers())
+                        self.assertEqual([directory.name, "outer", "sub", "inner", "sub.py", "top.py"], [item.basename for item in list_widget.items])
+                        self.assertEqual([0, 1, 1, 2, 2, 1], [item.indent_level for item in list_widget.items])
+                        # the subfolder stays open when the list is updated, and when subfolders are hidden and shown.
+                        dialog.favourites_include_subfolders = False
+                        dialog.favourites_include_subfolders = True
+                        self.assertEqual([directory.name, "outer", "sub", "inner", "sub.py", "top.py"], [item.basename for item in list_widget.items])
+                    finally:
+                        dialog.favourites_include_subfolders = False
+                        dialog.close_window()
+                finally:
+                    document_controller.close()
+            finally:
+                app._set_profile_for_test(None)
+
+    def test_favourites_filter_finds_scripts_in_closed_subfolders_only_when_including_subfolders(self):
+        with TestContext.MemoryProfileContext() as profile_context, tempfile.TemporaryDirectory() as directory_str:
+            app = self._test_setup.app
+            directory = pathlib.Path(directory_str)
+            (directory / "top.py").write_text("print('hay')\n")
+            (directory / "sub" / "inner").mkdir(parents=True)
+            (directory / "sub" / "sub.py").write_text("print('hay')\n")
+            (directory / "sub" / "inner" / "inner.py").write_text("print('needle')\n")
+            try:
+                document_model = profile_context.create_document_model(auto_close=False)
+                profile_context.profile.append_script_item(Profile.FolderScriptItem(directory))
+                app._set_profile_for_test(profile_context.profile)
+                document_controller = app.create_document_controller(document_model, "library")
+                try:
+                    dialog = ScriptsDialog.ScriptsDialog(document_controller)
+                    try:
+                        list_widget = dialog.favourites_list_widget
+                        dialog.favourites_include_subfolders = False
+                        dialog.handle_favourites_filter_text_edited(list_widget, "needle")
+                        self.assertEqual([], list(list_widget.items))
+                        dialog.favourites_include_subfolders = True
+                        self.assertEqual([directory.name, "sub", "inner", "inner.py"], [item.basename for item in list_widget.items])
+                        # clearing the filter shows the subfolders closed again, as they were not opened.
+                        dialog.handle_favourites_filter_text_edited(list_widget, str())
+                        self.assertEqual([directory.name], [item.basename for item in list_widget.items])
+                    finally:
+                        dialog.favourites_include_subfolders = False
+                        dialog.close_window()
                 finally:
                     document_controller.close()
             finally:

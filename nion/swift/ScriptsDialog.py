@@ -184,6 +184,38 @@ class ScriptListItem:
         return NotImplemented
 
 
+def _is_listed_subfolder(name: str) -> bool:
+    return not name.startswith(".") and name != "__pycache__"
+
+
+def _folder_contains_scripts(folder_path: str, filter_pattern: str | None,
+                             visited_real_paths: set[str] | None = None) -> bool:
+    """Return whether the folder contains a file matching the filter pattern, directly or in a listed subfolder at any
+    depth. Each folder is searched at most once, so a folder link back to an enclosing folder does not loop."""
+    visited_real_paths = visited_real_paths if visited_real_paths is not None else set()
+    real_path = os.path.realpath(folder_path)
+    if real_path in visited_real_paths:
+        return False
+    visited_real_paths.add(real_path)
+    try:
+        entries = list(os.scandir(folder_path))
+    except OSError:
+        return False
+    subfolder_paths: list[str] = list()
+    # check the files first, so that a folder with a script directly in it is found without searching its subfolders.
+    for entry in entries:
+        try:
+            is_dir = entry.is_dir()
+        except OSError:
+            continue
+        if is_dir:
+            if _is_listed_subfolder(entry.name):
+                subfolder_paths.append(entry.path)
+        elif filter_pattern is None or re.search(filter_pattern, entry.name):
+            return True
+    return any(_folder_contains_scripts(subfolder_path, filter_pattern, visited_real_paths) for subfolder_path in subfolder_paths)
+
+
 class FolderListItem(ScriptListItem):
 
     def __init__(self, full_path: str, content: typing.Optional[typing.List[ScriptListItem]] = None, indent: int = 0,
@@ -198,14 +230,22 @@ class FolderListItem(ScriptListItem):
     def content(self) -> typing.List[ScriptListItem]:
         return self.__content
 
-    def update_content_from_file_system(self, filter_pattern: typing.Optional[str] = None) -> None:
+    def update_content_from_file_system(self, filter_pattern: typing.Optional[str] = None,
+                                        include_subfolders: bool = False) -> None:
+        """Read the content from the folder, as the items matching the filter pattern and, if include_subfolders,
+        the subfolders containing such items at any depth, each closed and with no content read."""
         if os.path.isdir(self.full_path):
             dirlist = os.listdir(self.full_path)
-            filtered_items = list()
+            filtered_items: list[ScriptListItem] = list()
+            indent_level = self.indent_level + 1
             for item in dirlist:
-                if filter_pattern is None or re.search(filter_pattern, item):
-                    indent_level = self.indent_level + 1
-                    filtered_items.append(ScriptListItem(os.path.join(self.full_path, item), indent=indent_level * 20,
+                full_path = os.path.join(self.full_path, item)
+                if include_subfolders and os.path.isdir(full_path):
+                    if _is_listed_subfolder(item) and _folder_contains_scripts(full_path, filter_pattern):
+                        filtered_items.append(FolderListItem(full_path, indent=indent_level * 20,
+                                                             indent_level=indent_level, show_dirname=False))
+                elif filter_pattern is None or re.search(filter_pattern, item):
+                    filtered_items.append(ScriptListItem(full_path, indent=indent_level * 20,
                                                          indent_level=indent_level, show_dirname=False))
             self.__content = filtered_items
 
@@ -252,27 +292,35 @@ def _script_matches_filter(item: ScriptListItem, filter_text: str, script_text_c
     return filter_text in item.basename.casefold() or filter_text in script_text_cache.get_text(item.full_path)
 
 
+def _iterate_items(items: typing.Sequence[ScriptListItem]) -> typing.Iterator[ScriptListItem]:
+    """Yield each item and, for each folder, the items of its content read so far, at any depth."""
+    for item in items:
+        yield item
+        if isinstance(item, FolderListItem):
+            yield from _iterate_items(item.content)
+
+
 def _build_sorted_scripts_list(scripts_list: typing.Sequence[typing.Any],
                                matches_fn: typing.Callable[[ScriptListItem], bool] | None = None) -> typing.Sequence[ScriptListItem]:
-    """Return the items to display for the top-level items in the scripts list, each folder followed by its shown scripts.
+    """Return the items to display for the items in the scripts list, each folder followed by its shown items.
 
-    Given a matches_fn, only the matching scripts are shown, along with each folder that contains a matching script.
-    Each folder's is_filtered is set to whether a matches_fn is given, so that the folder draws as open and its open
-    state cannot be toggled while filtered.
+    Folders within folders are shown in the same way, at any depth. Given a matches_fn, only the matching scripts are
+    shown, along with each folder that contains a matching script at any depth. Each folder's is_filtered is set to
+    whether a matches_fn is given, so that the folder draws as open and its open state cannot be toggled while filtered.
     """
     set_items: list[ScriptListItem] = []
     for item in sorted(scripts_list):
         if isinstance(item, FolderListItem):
             item.is_filtered = matches_fn is not None
             if matches_fn:
-                content_items = [content_item for content_item in sorted(item.content) if matches_fn(content_item)]
+                content_items = _build_sorted_scripts_list(item.content, matches_fn)
                 if content_items:
                     set_items.append(item)
                     set_items.extend(content_items)
             else:
                 set_items.append(item)
                 if not item.folder_closed:
-                    set_items.extend(sorted(item.content))
+                    set_items.extend(_build_sorted_scripts_list(item.content))
         elif not matches_fn or matches_fn(item):
             set_items.append(item)
     return set_items
@@ -1166,6 +1214,11 @@ class ScriptsDialog(Declarative.WindowHandler):
         # the text the favourite scripts must contain, in their names or contents.
         self.__favourites_filter_text = str()
         self.__script_text_cache = ScriptTextCache()
+        # whether favourite folders show their subfolders, which can be opened in turn.
+        self.__favourites_include_subfolders = ui.get_persistent_string("scripts_dialog/favourites_include_subfolders", "false") == "true"
+        # the full paths of the open subfolders within favourite folders, kept since their contents are read again on
+        # each update. the open state of the favourite folders themselves is kept in the profile.
+        self.__open_subfolder_paths: set[str] = set()
 
         # handler attributes used by the declarative description.
         self.favourites_selection = Selection.IndexedSelection(Selection.Style.single_or_none)
@@ -1212,8 +1265,11 @@ class ScriptsDialog(Declarative.WindowHandler):
                                                clear_button_enabled=True,
                                                on_text_edited="handle_favourites_filter_text_edited")
 
+        favourites_include_subfolders = u.create_check_box(text=_("Include subfolders"),
+                                                           checked="@binding(favourites_include_subfolders)")
+
         favourites_tab = u.create_tab(_("Favourites"), u.create_column(
-            favourites_filter, favourites_list, spacing=4, margin=4))
+            favourites_filter, favourites_list, favourites_include_subfolders, spacing=4, margin=4))
 
         browse_tab = u.create_tab(_("Browse"), u.create_column(
             u.create_row(
@@ -1308,6 +1364,19 @@ class ScriptsDialog(Declarative.WindowHandler):
             self.__current_tab = value
             self.notify_property_changed("current_tab")
             self.__update_selection_state()
+
+    @property
+    def favourites_include_subfolders(self) -> bool:
+        """Whether favourite folders show their subfolders, so that folders can be opened at any depth."""
+        return self.__favourites_include_subfolders
+
+    @favourites_include_subfolders.setter
+    def favourites_include_subfolders(self, value: bool) -> None:
+        if value != self.__favourites_include_subfolders:
+            self.__favourites_include_subfolders = value
+            self.__ui.set_persistent_string("scripts_dialog/favourites_include_subfolders", "true" if value else "false")
+            self.notify_property_changed("favourites_include_subfolders")
+            self.__rebuild_favourites()
 
     def navigate_to(self, directory: pathlib.Path | str) -> None:
         """Show the contents of directory in the navigation list, if it is a folder within the root directory."""
@@ -1498,20 +1567,23 @@ class ScriptsDialog(Declarative.WindowHandler):
     def __update_favourites(self, new_items: typing.Sequence[ScriptListItem]) -> None:
         selected_item = self.__get_selected_favourite()
         self.__favourite_items = [item for item in new_items if item.indent_level == 0]
+        # the subfolder contents are read again below, so note which subfolders were opened or closed first.
+        for item in _iterate_items(self.__favourite_items):
+            if isinstance(item, FolderListItem) and item.indent_level > 0:
+                if item.folder_closed:
+                    self.__open_subfolder_paths.discard(item.full_path)
+                else:
+                    self.__open_subfolder_paths.add(item.full_path)
         for item in self.__favourite_items:
             if isinstance(item, FolderListItem):
-                item.update_content_from_file_system(filter_pattern=self.script_filter_pattern)
+                self.__update_folder_content(item, frozenset())
         # with filter text, only the scripts whose names or contents contain it are shown. the cache keeps the text of
         # only the scripts in the list, so it does not grow as scripts are removed or deleted.
         matches_fn: typing.Callable[[ScriptListItem], bool] | None = None
         if self.__favourites_filter_text:
             matches_fn = functools.partial(_script_matches_filter, filter_text=self.__favourites_filter_text,
                                            script_text_cache=self.__script_text_cache)
-            listed_paths = {item.full_path for item in self.__favourite_items}
-            for item in self.__favourite_items:
-                if isinstance(item, FolderListItem):
-                    listed_paths.update(content_item.full_path for content_item in item.content)
-            self.__script_text_cache.retain(listed_paths)
+            self.__script_text_cache.retain({item.full_path for item in _iterate_items(self.__favourite_items)})
         items = _build_sorted_scripts_list(self.__favourite_items, matches_fn)
         for item in items:
             item.check_existence()
@@ -1532,6 +1604,20 @@ class ScriptsDialog(Declarative.WindowHandler):
 
     def __rebuild_favourites(self) -> None:
         self.__update_favourites(self.__favourite_items)
+
+    def __update_folder_content(self, folder: FolderListItem, ancestor_real_paths: typing.AbstractSet[str]) -> None:
+        include_subfolders = self.__favourites_include_subfolders
+        folder.update_content_from_file_system(filter_pattern=self.script_filter_pattern,
+                                               include_subfolders=include_subfolders)
+        if include_subfolders:
+            # the contents of the open subfolders are read, or of all subfolders when filtering, since the filter
+            # searches all of them. a folder link back to an enclosing folder is not followed, to avoid a loop.
+            ancestor_real_paths = ancestor_real_paths | {os.path.realpath(folder.full_path)}
+            for item in folder.content:
+                if isinstance(item, FolderListItem):
+                    item.folder_closed = item.full_path not in self.__open_subfolder_paths
+                    if (self.__favourites_filter_text or not item.folder_closed) and os.path.realpath(item.full_path) not in ancestor_real_paths:
+                        self.__update_folder_content(item, ancestor_real_paths)
 
     # navigation
 
