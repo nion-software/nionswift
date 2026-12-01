@@ -4164,8 +4164,7 @@ class TestStorageClass(unittest.TestCase):
             with document_model.ref():
                 self.assertEqual(len(document_model.data_items), 1)
 
-    @unittest.skipIf(sys.platform == "win32", "Windows doesn't make a folder read-only with chmod.")
-    def test_loading_two_hdf5_files_for_one_data_item_while_the_folder_refuses_the_delete_keeps_the_other_file_and_takes_the_newer_file(self):
+    def test_loading_duplicate_hdf5_files_keeps_one_whose_delete_is_refused(self):
         item_data = numpy.random.default_rng(56).random((5, 6, 7)).astype(numpy.float32)
         copy_data = item_data + 100.0
         # a large format size of 0 stores any data in HDF5.
@@ -4188,8 +4187,14 @@ class TestStorageClass(unittest.TestCase):
                 properties["metadata"] = {"source": "copy"}
                 properties["modified"] = (datetime.datetime.fromisoformat(properties["modified"]) - datetime.timedelta(days=1)).isoformat()
                 dataset.attrs["properties"] = json.dumps(properties)
-            item_file_path.parent.chmod(0o555)
-            try:
+            # the load's delete of the older copy is refused. Windows refuses to delete a file which is open, and macOS and
+            # Linux refuse to delete a file in a read-only folder, but not an open one.
+            with contextlib.ExitStack() as exit_stack:
+                if sys.platform == "win32":
+                    exit_stack.enter_context(open(copy_file_path, "rb"))
+                else:
+                    item_file_path.parent.chmod(0o555)
+                    exit_stack.callback(item_file_path.parent.chmod, 0o755)
                 for _ in range(2):
                     document_model = profile_context.create_document_model(auto_close=False)
                     with document_model.ref():
@@ -4201,8 +4206,6 @@ class TestStorageClass(unittest.TestCase):
                         self.assertEqual(item_file_path, pathlib.Path(data_item._test_get_file_path()))
                         data_file_paths = {file_path for file_path in data_folder.rglob("*") if file_path.is_file()}
                         self.assertEqual({item_file_path, copy_file_path}, data_file_paths)
-            finally:
-                item_file_path.parent.chmod(0o755)
 
     def test_loading_two_hdf5_files_for_one_data_item_takes_properties_and_data_from_newer_copy(self):
         item_data = numpy.random.default_rng(51).random((5, 6, 7)).astype(numpy.float32)
