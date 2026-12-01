@@ -461,12 +461,6 @@ class RunScriptDialog(Dialog.ActionDialog):
         app = typing.cast(typing.Any, self.document_controller.app)  # trick typing
         self.__profile: typing.Optional[Profile.Profile] = app.profile if app else None
 
-        self.script_filter_pattern = "(?<!__init__)\\.py$"
-
-        # the text the scripts in the list must contain, in their names or contents.
-        self.__script_filter_text = str()
-        self.__script_text_cache = ScriptTextCache()
-
         self.__cancelled = False
 
         self.__thread: typing.Optional[threading.Thread] = None
@@ -491,219 +485,21 @@ class RunScriptDialog(Dialog.ActionDialog):
 
         self.__message_column.add(self.__make_cancel_row())
 
-        # load the list of script items
-        items = []
-        if self.__profile:
-            for script_item in self.__profile.script_items:
-                if isinstance(script_item, Profile.FileScriptItem):
-                    script_list_item = ScriptListItem(str(script_item.path))
-                    script_list_item.script_item = script_item
-                    items.append(script_list_item)
-                elif isinstance(script_item, Profile.FolderScriptItem):
-                    folder_list_item = FolderListItem(str(script_item.folder_path))
-                    folder_list_item.script_item = script_item
-                    folder_list_item.folder_closed = script_item.is_closed
-                    items.append(folder_list_item)
-
-        # the folders and scripts in the profile, including those the filter hides.
-        self.__script_list_items: list[ScriptListItem] = list(items)
-
-        self.__new_path_entries = []
-
-        for item in items:
-            if isinstance(item, FolderListItem):
-                full_path = item.full_path
+        # modules within the favourite script folders are reloaded before each run.
+        self.__new_path_entries: list[str] = list()
+        for script_item in (self.__profile.script_items if self.__profile else list()):
+            if isinstance(script_item, Profile.FolderScriptItem) and script_item.folder_path:
+                full_path = os.path.abspath(script_item.folder_path)
                 self.__new_path_entries.append(full_path)
                 if full_path not in sys.path:
                     sys.path.append(full_path)
-
-        def update_script_description() -> None:
-            indexes = self.scripts_list_widget.selected_items
-            if len(indexes) == 1:
-                script_item = self.scripts_list_widget.items[list(indexes)[0]]
-                # Use "type" instead of "isinstance" to exclude subclasses from matching
-                if type(script_item) is ScriptListItem:
-                    script_path = pathlib.Path(script_item.full_path)
-                    script_ast = None
-                    if script_path.exists():
-                        try:
-                            with open(script_path) as f:
-                                script = f.read()
-
-                            script_ast = ast.parse(script, script_path.stem, 'exec')
-                        except Exception as e:
-                            pass
-                        docstring = ast.get_docstring(script_ast) if script_ast else None
-                        if docstring:
-                            text_browser_widget.markdown = docstring
-                        else:
-                            text_browser_widget.markdown = NO_DESCRIPTION_AVAILABLE_TEXT
-            elif not indexes:
-                text_browser_widget.markdown = NO_DESCRIPTION_AVAILABLE_TEXT
-
-        def selected_changed(indexes: typing.AbstractSet[int]) -> None:
-            run_button_widget.enabled = len(indexes) == 1
-            update_script_description()
-
-        def add_clicked() -> None:
-            assert self.__profile
-            add_dir = self.ui.get_persistent_string("import_directory", "")
-            file_paths, filter_str, directory = self.get_file_paths_dialog(_("Add Scripts"), add_dir, "Python Files (*.py)", "Python Files (*.py)")
-            if len(file_paths) > 0:
-                self.ui.set_persistent_string("import_directory", directory)
-                items = list(self.__script_list_items)
-                for file_path_str in file_paths:
-                    script_item = Profile.FileScriptItem(pathlib.Path(file_path_str))
-                    self.__profile.append_script_item(script_item)
-                    script_list_item = ScriptListItem(file_path_str)
-                    script_list_item.script_item = script_item
-                    items.append(script_list_item)
-                self.update_scripts_list(items)
-
-        def add_folder_clicked() -> None:
-            assert self.__profile
-            add_dir = self.ui.get_persistent_string("import_directory", "")
-            existing_directory, directory = self.ui.get_existing_directory_dialog(_("Add Scripts Folder"), add_dir)
-            if existing_directory:
-                folder_list_item = FolderListItem(existing_directory)
-                folder_list_item.update_content_from_file_system(filter_pattern=self.script_filter_pattern)
-                full_path = folder_list_item.full_path
-                if full_path not in sys.path:
-                    sys.path.append(full_path)
-                    self.__new_path_entries.append(full_path)
-                items = list(self.__script_list_items)
-                script_item = Profile.FolderScriptItem(pathlib.Path(existing_directory))
-                self.__profile.append_script_item(script_item)
-                folder_list_item.script_item = script_item
-                items.append(folder_list_item)
-                self.update_scripts_list(items)
-            else:
-                self.rebuild_scripts_list()
-
-        def remove_clicked() -> None:
-            assert self.__profile
-            displayed_items = self.scripts_list_widget.items
-            removed_items = [displayed_items[i] for i in self.scripts_list_widget.selected_items]
-            new_items = []
-            for item in self.__script_list_items:
-                if item not in removed_items:
-                    new_items.append(item)
-                elif item.script_item:
-                    # removing a script from the list cannot be undone, so the undelete log is not kept.
-                    self.__profile.remove_script_item(item.script_item).close()
-            self.update_scripts_list(new_items)
-
-        def run_clicked() -> None:
-            indexes = self.scripts_list_widget.selected_items
-            if len(indexes) == 1:
-                script_item = self.scripts_list_widget.items[list(indexes)[0]]
-                script_item.check_existence()
-                # Use "type" instead of "isinstance" to exclude subclasses from matching
-                if type(script_item) is ScriptListItem and script_item.exists:
-                    script_path = script_item.full_path
-                    self.run_script(script_path)
-
-        def item_selected(index: int) -> bool:
-            run_clicked()
-            return True
-
-        def handle_anchor_clicked(anchor: str) -> bool:
-            o = urllib.parse.urlparse(anchor)
-            if o.scheme in ("http", "https"):
-                webbrowser.open(anchor)
-                return True
-            return False
-
-        self.scripts_list_widget = Widgets.ListWidget(ui, ScriptListCanvasItemDelegate(ui, document_controller,
-                                                                                       self.rebuild_scripts_list),
-                                                      items=items, selection_style=Selection.Style.single_or_none,
-                                                      border_color="#888",
-                                                      properties={"min-height": 200, "min-width": 560,
-                                                                  "size-policy-vertical": "expanding"})
-        self.scripts_list_widget.on_selection_changed = selected_changed
-        self.scripts_list_widget.on_item_selected = item_selected
-        self.rebuild_scripts_list()
-
-        def handle_filter_text_edited(text: str) -> None:
-            self.__set_script_filter_text(text)
-
-        # the list is filtered as the user types. a line edit widget offers only a direct callback for text edits, and
-        # the dialog is its only client.
-        filter_widget = ui.create_line_edit_widget()
-        filter_widget.widget_id = "filter"
-        filter_widget.placeholder_text = _("Search script names and contents")
-        filter_widget.clear_button_enabled = True
-        filter_widget.on_text_edited = handle_filter_text_edited
-
-        filter_row = ui.create_row_widget()
-        filter_row.add_spacing(8)
-        filter_row.add(filter_widget)
-        filter_row.add_spacing(8)
-
-        add_button_widget = ui.create_push_button_widget(_("Add..."))
-        add_button_widget.on_clicked = add_clicked
-
-        add_folder_button_widget = ui.create_push_button_widget(_("Add Folder..."))
-        add_folder_button_widget.on_clicked = add_folder_clicked
-
-        remove_button_widget = ui.create_push_button_widget(_("Remove"))
-        remove_button_widget.widget_id = "remove"
-        remove_button_widget.on_clicked = remove_clicked
-
-        run_button_widget = ui.create_push_button_widget(_("Run"))
-        run_button_widget.on_clicked = run_clicked
-        run_button_widget.enabled = False
-
-        list_widget_row = ui.create_row_widget()
-        list_widget_row.add_spacing(8)
-        list_widget_row.add(self.scripts_list_widget)
-        list_widget_row.add_spacing(8)
-
-        text_browser_widget = ui.create_text_browser_widget()
-        text_browser_widget.markdown = NO_DESCRIPTION_AVAILABLE_TEXT
-        text_browser_widget.on_anchor_clicked = handle_anchor_clicked
-
-        description_row = ui.create_row_widget(properties={"height": 110})
-        description_row.add_spacing(8)
-        description_row.add(text_browser_widget)
-        description_row.add_spacing(8)
-
-        close_button_widget = ui.create_push_button_widget(_("Close"))
-        close_button_widget.on_clicked = self.request_close
-
-        button_row = ui.create_row_widget()
-        button_row.add_spacing(12)
-        button_row.add(add_button_widget)
-        button_row.add_spacing(4)
-        button_row.add(add_folder_button_widget)
-        button_row.add_spacing(4)
-        button_row.add(remove_button_widget)
-        button_row.add_stretch()
-        button_row.add(run_button_widget)
-        button_row.add_spacing(12)
-
-        select_column = ui.create_column_widget()
-        select_column.add_spacing(8)
-        select_column.add(filter_row)
-        select_column.add_spacing(8)
-        select_column.add(list_widget_row)
-        select_column.add_spacing(8)
-        select_column.add(description_row)
-        select_column.add_spacing(8)
-        select_column.add(button_row)
-        select_column.add_spacing(8)
 
         run_column = ui.create_column_widget()
         run_column.add(self.__output_widget)
         run_column.add_spacing(6)
         run_column.add(self.__message_column)
 
-        self.__stack = ui.create_stack_widget()
-
-        self.__stack.add(select_column)
-        self.__stack.add(run_column)
-
-        self.content.add(self.__stack)
+        self.content.add(run_column)
 
         self.__lock = threading.RLock()
 
@@ -744,50 +540,6 @@ class RunScriptDialog(Dialog.ActionDialog):
     def cancelled(self) -> bool:
         return self.__cancelled
 
-    def update_scripts_list(self, new_scripts_list: typing.Sequence[typing.Any]) -> None:
-        self.__script_list_items = [item for item in new_scripts_list if item.indent_level == 0]
-        for item in self.__script_list_items:
-            if isinstance(item, FolderListItem):
-                item.update_content_from_file_system(filter_pattern=self.script_filter_pattern)
-        # with filter text, only the scripts whose names or contents contain it are shown. the cache keeps the text of
-        # only the scripts in the list, so it does not grow as scripts are removed or deleted.
-        matches_fn: typing.Callable[[ScriptListItem], bool] | None = None
-        if self.__script_filter_text:
-            matches_fn = functools.partial(_script_matches_filter, filter_text=self.__script_filter_text,
-                                           script_text_cache=self.__script_text_cache)
-            listed_paths = {item.full_path for item in self.__script_list_items}
-            for item in self.__script_list_items:
-                if isinstance(item, FolderListItem):
-                    listed_paths.update(content_item.full_path for content_item in item.content)
-            self.__script_text_cache.retain(listed_paths)
-        items = _build_sorted_scripts_list(self.__script_list_items, matches_fn)
-        for item in items:
-            item.check_existence()
-        self.scripts_list_widget.items = items
-
-    def rebuild_scripts_list(self) -> None:
-        self.update_scripts_list(self.__script_list_items)
-
-    def __set_script_filter_text(self, text: str) -> None:
-        # show only the scripts whose names or contents contain the text, ignoring case, or all for empty text.
-        # the selection follows the selected item to its new index, scrolled into view, or clears if the filter hides it.
-        selected_key = None
-        selected_indexes = self.scripts_list_widget.selected_items
-        if len(selected_indexes) == 1:
-            selected_item = self.scripts_list_widget.items[list(selected_indexes)[0]]
-            selected_key = (type(selected_item), selected_item.full_path)
-        self.__script_filter_text = text
-        self.rebuild_scripts_list()
-        items = self.scripts_list_widget.items
-        if (new_index := next((i for i, item in enumerate(items) if (type(item), item.full_path) == selected_key), None)) is not None:
-            self.scripts_list_widget.set_selected_index(new_index)
-        else:
-            self.scripts_list_widget.current_index = None
-            # the list widget drops a selected index past the end of its new items without a selection changed event,
-            # so the description and the Run button are updated for the empty selection here.
-            if callable(on_selection_changed := self.scripts_list_widget.on_selection_changed):
-                on_selection_changed(self.scripts_list_widget.selected_items)
-
     def __make_cancel_row(self) -> UserInterface.BoxWidget:
         def cancel_script() -> None:
             self.__cancelled = True
@@ -821,7 +573,6 @@ class RunScriptDialog(Dialog.ActionDialog):
                     except Exception:
                         self.print(traceback.format_stack())
                         self.print(traceback.format_exc())
-                        self.__stack.current_index = 1
                         self.continue_after_parse_error(script_path)
                         return
 
@@ -842,7 +593,6 @@ class RunScriptDialog(Dialog.ActionDialog):
             script_ast = ast.parse(script, script_name, 'exec')
         except Exception as e:
             self.print(str(e))
-            self.__stack.current_index = 1
             self.continue_after_parse_error(script_path)
             return
 
@@ -922,8 +672,6 @@ class RunScriptDialog(Dialog.ActionDialog):
             except Exception:
                 self.print(traceback.format_stack())
                 self.print("{}: {}".format(_("Error"), traceback.format_exc()))
-
-        self.__stack.current_index = 1
 
         self.run(script_path, functools.partial(run_it, compiled))
 
