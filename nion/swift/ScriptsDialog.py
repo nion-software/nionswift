@@ -518,7 +518,7 @@ class RunScriptDialog(Dialog.ActionDialog):
 
         # closing the dialog interrupts the API calls of its scripts until the script thread ends, so that a call
         # waiting for the main thread, which waits for the script thread, stops waiting.
-        self.__queued_call_interruption = FacadeQueued.QueuedCallInterruption(lambda: ScriptCancelException(_("The Run Script dialog was closed.")))  # type: ignore
+        self.__queued_call_interruption = FacadeQueued.QueuedCallInterruption(lambda: ScriptCancelException(_("The script was cancelled.")))  # type: ignore
 
         properties = dict()
         properties["min-height"] = 180
@@ -573,6 +573,7 @@ class RunScriptDialog(Dialog.ActionDialog):
             sync_events = list(self.__sync_events)
         for sync_event in sync_events:
             sync_event.set()
+        self.__queued_call_interruption.make_exception = lambda: ScriptCancelException(_("The Run Script dialog was closed."))
         self.__queued_call_interruption.interrupt()
         if self.__thread:
             self.__thread.join()
@@ -591,6 +592,7 @@ class RunScriptDialog(Dialog.ActionDialog):
     def __make_cancel_row(self) -> UserInterface.BoxWidget:
         def cancel_script() -> None:
             self.__cancelled = True
+            self.__queued_call_interruption.interrupt()
 
         cancel_button = self.ui.create_push_button_widget(_("Cancel"))
         cancel_button.on_clicked = cancel_script
@@ -601,6 +603,11 @@ class RunScriptDialog(Dialog.ActionDialog):
         return cancel_row
 
     def run_script(self, script_path: str) -> None:
+        # each run starts uncancelled, so that "Run Again" after a cancel runs the script as a new dialog would. both
+        # change on the main thread, so a cancel made before the script starts is not lost.
+        self.__cancelled = False
+        self.__queued_call_interruption.reset()
+
         # output from threads of an earlier run goes to the Output panel rather than mixing with this run's output.
         if self.__output_redirection:
             self.__output_redirection.end()
@@ -708,8 +715,6 @@ class RunScriptDialog(Dialog.ActionDialog):
 
                 if is_internal_main:
                     g["_window"] = self.document_controller
-
-                self.__cancelled = False  # Reset cancelled flag to make "Run again" work after a script was cancelled
 
                 with output_redirection.redirect():
                     try:
