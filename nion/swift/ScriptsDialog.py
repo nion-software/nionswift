@@ -1650,9 +1650,10 @@ class ScriptsDialog(Declarative.WindowHandler):
         self.__script_text_cache = ScriptTextCache()
         # whether favourite folders show their subfolders, which can be opened in turn.
         self.__favourites_include_subfolders = ui.get_persistent_string("scripts_dialog/favourites_include_subfolders", "false") == "true"
-        # the full paths of the open subfolders within favourite folders, kept since their contents are read again on
-        # each update. the open state of the favourite folders themselves is kept in the profile.
-        self.__open_subfolder_paths: set[str] = set()
+        # the open subfolders within favourite folders, each as the full paths of its favourite folder and of itself, kept
+        # since their contents are read again on each update. a folder within two favourite folders, such as one within
+        # the other, opens separately in each. the open state of the favourite folders themselves is kept in the profile.
+        self.__open_subfolder_paths: set[tuple[str, str]] = set()
 
         # handler attributes used by the declarative description.
         self.favourites_selection = Selection.IndexedSelection(Selection.Style.single_or_none)
@@ -2014,15 +2015,18 @@ class ScriptsDialog(Declarative.WindowHandler):
         selected_item = self.__get_selected_favourite()
         self.__favourite_items = [item for item in new_items if item.indent_level == 0]
         # the subfolder contents are read again below, so note which subfolders were opened or closed first.
-        for item in _iterate_items(self.__favourite_items):
-            if isinstance(item, FolderListItem) and item.indent_level > 0:
-                if item.folder_closed:
-                    self.__open_subfolder_paths.discard(item.full_path)
-                else:
-                    self.__open_subfolder_paths.add(item.full_path)
+        for favourite_item in self.__favourite_items:
+            if isinstance(favourite_item, FolderListItem):
+                for item in _iterate_items(favourite_item.content):
+                    if isinstance(item, FolderListItem):
+                        open_key = (favourite_item.full_path, item.full_path)
+                        if item.folder_closed:
+                            self.__open_subfolder_paths.discard(open_key)
+                        else:
+                            self.__open_subfolder_paths.add(open_key)
         for item in self.__favourite_items:
             if isinstance(item, FolderListItem):
-                self.__update_folder_content(item, frozenset())
+                self.__update_folder_content(item, item.full_path, frozenset())
         # with filter text, only the scripts whose names or contents contain it are shown. the cache keeps the text of
         # only the scripts in the list, so it does not grow as scripts are removed or deleted.
         matches_fn: typing.Callable[[ScriptListItem], bool] | None = None
@@ -2034,7 +2038,9 @@ class ScriptsDialog(Declarative.WindowHandler):
         for item in items:
             item.check_existence()
         self.favourites_list_widget.items = items
-        # the list may have been reordered, filtered or folders opened/closed; keep the same item selected.
+        # the list may have been reordered, filtered or folders opened/closed; keep the same item selected. the list is
+        # not scrolled to it, since the selected item may be far from a folder opened or closed, such as the same folder
+        # within another favourite folder.
         new_index: int | None = None
         if selected_item is not None:
             for index, item in enumerate(items):
@@ -2042,7 +2048,7 @@ class ScriptsDialog(Declarative.WindowHandler):
                     new_index = index
                     break
         if new_index is not None:
-            self.favourites_list_widget.set_selected_index(new_index)
+            self.favourites_selection.set(new_index)
         else:
             self.favourites_selection.clear()
         self.favourites_list_widget.update()
@@ -2051,7 +2057,8 @@ class ScriptsDialog(Declarative.WindowHandler):
     def __rebuild_favourites(self) -> None:
         self.__update_favourites(self.__favourite_items)
 
-    def __update_folder_content(self, folder: FolderListItem, ancestor_real_paths: typing.AbstractSet[str]) -> None:
+    def __update_folder_content(self, folder: FolderListItem, favourite_path: str,
+                                ancestor_real_paths: typing.AbstractSet[str]) -> None:
         include_subfolders = self.__favourites_include_subfolders
         folder.update_content_from_file_system(filter_pattern=self.script_filter_pattern,
                                                include_subfolders=include_subfolders)
@@ -2061,9 +2068,9 @@ class ScriptsDialog(Declarative.WindowHandler):
             ancestor_real_paths = ancestor_real_paths | {os.path.realpath(folder.full_path)}
             for item in folder.content:
                 if isinstance(item, FolderListItem):
-                    item.folder_closed = item.full_path not in self.__open_subfolder_paths
+                    item.folder_closed = (favourite_path, item.full_path) not in self.__open_subfolder_paths
                     if (self.__favourites_filter_text or not item.folder_closed) and os.path.realpath(item.full_path) not in ancestor_real_paths:
-                        self.__update_folder_content(item, ancestor_real_paths)
+                        self.__update_folder_content(item, favourite_path, ancestor_real_paths)
 
     # navigation
 
