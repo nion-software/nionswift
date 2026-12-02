@@ -498,20 +498,22 @@ def _format_print_text(values: typing.Sequence[object], sep: str | None, end: st
 
 
 class RunScriptSession:
-    """The run of a single script, which is the interactive session the script receives, with its output and prompts."""
+    """The runs of a single script file, which is the interactive session the script receives, with its output and prompts.
 
-    def __init__(self, document_controller: "DocumentController.DocumentController"):
+    The script file of the session is fixed when the session is created. Each run, including Run Again, runs that file.
+    """
+
+    def __init__(self, document_controller: "DocumentController.DocumentController", script_path: str):
         ui = document_controller.ui
 
         self.ui = ui
         self.document_controller = document_controller
+        self.__script_path = script_path
 
         app = typing.cast(typing.Any, self.document_controller.app)  # trick typing
         self.__profile: typing.Optional[Profile.Profile] = app.profile if app else None
 
-        self.__title = _("Scripts")
-        # fired with the new title, on the main thread.
-        self.title_changed_event = Event.Event()
+        self.__title = os.path.splitext(os.path.basename(script_path))[0]
         # called on the main thread when the user asks to close the session, such as with Close once the script ends.
         self.on_request_close: typing.Callable[[], None] | None = None
 
@@ -589,15 +591,14 @@ class RunScriptSession:
         return self.__is_closed
 
     @property
-    def title(self) -> str:
-        """The title of the session, which is the name of its script once it runs."""
-        return self.__title
+    def script_path(self) -> str:
+        """The path of the script file the session runs."""
+        return self.__script_path
 
-    @title.setter
-    def title(self, value: str) -> None:
-        if value != self.__title:
-            self.__title = value
-            self.title_changed_event.fire(value)
+    @property
+    def title(self) -> str:
+        """The title of the session, which is the name of its script."""
+        return self.__title
 
     @property
     def cancelled(self) -> bool:
@@ -676,7 +677,10 @@ class RunScriptSession:
         cancel_row.add_spacing(12)
         return cancel_row
 
-    def run_script(self, script_path: str) -> None:
+    def run_script(self) -> None:
+        """Run the script of the session, replacing the output of any earlier run. Call on the main thread."""
+        script_path = self.__script_path
+
         # each run starts uncancelled, so that "Run Again" after a cancel runs the script as a new dialog would. both
         # change on the main thread, so a cancel made before the script starts is not lost.
         self.__cancelled = False
@@ -702,7 +706,7 @@ class RunScriptSession:
                     except Exception:
                         self.print(traceback.format_stack())
                         self.print(traceback.format_exc())
-                        self.continue_after_parse_error(script_path)
+                        self.continue_after_parse_error()
                         return
 
         # output an earlier run's threads queued before its redirection ended is dropped with that run's text.
@@ -713,8 +717,6 @@ class RunScriptSession:
 
         script_name = os.path.basename(script_path)
 
-        self.title = os.path.splitext(script_name)[0]
-
         try:
             with open(script_path) as f:
                 script = f.read()
@@ -722,7 +724,7 @@ class RunScriptSession:
             script_ast = ast.parse(script, script_name, 'exec')
         except Exception as e:
             self.print(str(e))
-            self.continue_after_parse_error(script_path)
+            self.continue_after_parse_error()
             return
 
         class AddCallFunctionNodeTransformer(ast.NodeTransformer):
@@ -800,20 +802,20 @@ class RunScriptSession:
                 self.print(traceback.format_stack())
                 self.print("{}: {}".format(_("Error"), traceback.format_exc()))
 
-        self.run(script_path, functools.partial(run_it, compiled))
+        self.run(functools.partial(run_it, compiled))
 
-    def continue_after_parse_error(self, script_path: str) -> None:
+    def continue_after_parse_error(self) -> None:
         def func_continue() -> None:
             try:
                 result = self.confirm(_("Finished"), _("Run Again"), _("Close"))
             except ScriptCancelException:
                 return
-            self.__queue_work("run_", functools.partial(self.run_script, script_path) if result else self.request_close)
+            self.__queue_work("run_", self.run_script if result else self.request_close)
 
         self.__thread = threading.Thread(target=func_continue)
         self.__thread.start()
 
-    def run(self, script_path: str, func: typing.Callable[[RunScriptSession], None]) -> None:
+    def run(self, func: typing.Callable[[RunScriptSession], None]) -> None:
         def func_run(func: typing.Callable[[RunScriptSession], None]) -> None:
             try:
                 func(self)
@@ -825,7 +827,7 @@ class RunScriptSession:
                     result = self.confirm(_("Finished"), _("Run Again"), _("Close"))
                 except ScriptCancelException:
                     return
-                self.__queue_work("run_", functools.partial(self.run_script, script_path) if result else self.request_close)
+                self.__queue_work("run_", self.run_script if result else self.request_close)
 
         self.__thread = threading.Thread(target=func_run, args=(func,))
         self.__thread.start()
@@ -1036,6 +1038,8 @@ def _make_title_row(ui: UserInterface.UserInterface, button: UserInterface.PushB
     row.add_stretch()
     row.add(button)
     return row
+
+
 class RunScriptDialog(Dialog.ActionDialog):
     """A modeless dialog showing a script run, its session, with the script's output and any prompts it makes.
 
@@ -1044,15 +1048,15 @@ class RunScriptDialog(Dialog.ActionDialog):
     __frame_offset = Geometry.IntPoint()
 
     def __init__(self, document_controller: "DocumentController.DocumentController",
-                 session: RunScriptSession | None = None) -> None:
+                 session: RunScriptSession) -> None:
         ui = document_controller.ui
         super().__init__(ui, _("Scripts"), parent_window=document_controller)
 
         self.ui = ui
         self.document_controller = document_controller
 
-        self.__session: RunScriptSession | None = session or RunScriptSession(document_controller)
-        self.title = self.__session.title
+        self.__session: RunScriptSession | None = session
+        self.title = session.title
 
         tabify_button = ui.create_push_button_widget(_("Tabify"))
         tabify_button.tool_tip = _("Show the open Run Script dialogs as tabs of a single window")
@@ -1060,13 +1064,9 @@ class RunScriptDialog(Dialog.ActionDialog):
 
         self.content.add(_make_title_row(ui, tabify_button))
         self.content.add_spacing(6)
-        self.content.add(self.__session.create_view())
+        self.content.add(session.create_view())
 
-        def title_changed(title: str) -> None:
-            self.title = title
-
-        self.__title_changed_listener: Event.EventListener | None = self.__session.title_changed_event.listen(title_changed)
-        self.__session.on_request_close = self.request_close
+        session.on_request_close = self.request_close
 
     def close(self) -> None:
         session = self._take_session()
@@ -1093,9 +1093,10 @@ class RunScriptDialog(Dialog.ActionDialog):
     def cancelled(self) -> bool:
         return self.__session.cancelled if self.__session else False
 
-    def run_script(self, script_path: str) -> None:
+    def run_script(self) -> None:
+        """Start the session running its script."""
         if self.__session:
-            self.__session.run_script(script_path)
+            self.__session.run_script()
 
     def _take_session(self) -> RunScriptSession | None:
         """Return the session of the dialog, released from the dialog so that it outlives the dialog."""
@@ -1103,9 +1104,6 @@ class RunScriptDialog(Dialog.ActionDialog):
         if session:
             session.release_view()
             session.on_request_close = None
-            if self.__title_changed_listener:
-                self.__title_changed_listener.close()
-                self.__title_changed_listener = None
             self.__session = None
         return session
 
@@ -1139,7 +1137,6 @@ class RunScriptTabsWindow(Dialog.ActionDialog):
         self.document_controller = document_controller
 
         self.__sessions: list[RunScriptSession] = list()
-        self.__title_changed_listeners: list[Event.EventListener] = list()
         # the tab widget and the sessions of its tabs, in order.
         self.__tab_widget: UserInterface.TabWidget | None = None
         self.__tab_sessions: list[RunScriptSession] = list()
@@ -1188,7 +1185,6 @@ class RunScriptTabsWindow(Dialog.ActionDialog):
         """Add a tab for each session and show the first of them."""
         for session in sessions:
             self.__sessions.append(session)
-            self.__title_changed_listeners.append(session.title_changed_event.listen(lambda title: self.__rebuild_later()))
             session.on_request_close = functools.partial(self.__close_session, session)
         self.__rebuild(sessions[0] if sessions else None)
 
@@ -1209,16 +1205,12 @@ class RunScriptTabsWindow(Dialog.ActionDialog):
         for session in sessions:
             session.release_view()
             session.on_request_close = None
-        for title_changed_listener in self.__title_changed_listeners:
-            title_changed_listener.close()
         self.__sessions = list()
-        self.__title_changed_listeners = list()
         return sessions
 
     def __close_session(self, session: RunScriptSession) -> None:
         index = self.__sessions.index(session)
         self.__sessions.pop(index)
-        self.__title_changed_listeners.pop(index).close()
         session.close()
         if self.__sessions:
             self.__rebuild_later()
@@ -1751,7 +1743,8 @@ class ScriptsDialog(Declarative.WindowHandler):
 
     def run_script(self, script_path: str) -> RunScriptDialog:
         """Run the script in a new run dialog, placed so it does not cover this dialog."""
-        run_dialog = RunScriptDialog(self.__document_controller)
+        session = RunScriptSession(self.__document_controller, script_path)
+        run_dialog = RunScriptDialog(self.__document_controller, session)
         position = self.__get_next_run_dialog_position()
         self.__open_run_dialog_count += 1
         old_on_close = run_dialog.on_close
@@ -1763,7 +1756,7 @@ class ScriptsDialog(Declarative.WindowHandler):
 
         run_dialog.on_close = run_dialog_closed
         run_dialog.show(position=position)
-        run_dialog.run_script(script_path)
+        run_dialog.run_script()
         return run_dialog
 
     # declarative event handlers
