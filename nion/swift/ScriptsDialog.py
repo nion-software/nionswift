@@ -19,6 +19,7 @@ import traceback
 import typing
 import sys
 import urllib.parse
+import weakref
 import webbrowser
 
 # third part imports
@@ -1537,6 +1538,7 @@ class ScriptsDialog(Declarative.WindowHandler):
     preview_min_width = 420
     favourites_tab_index = 0
     browse_tab_index = 1
+    __run_dialogs: dict[int, RunScriptDialog] = {}
 
     def __init__(self, document_controller: DocumentController.DocumentController, *,
                  root_directory: pathlib.Path | None = None) -> None:
@@ -1562,7 +1564,6 @@ class ScriptsDialog(Declarative.WindowHandler):
         self.__preview_path: str | None = None
         self.__preview_loaded = False
         self.__description_path: str | None = None
-        self.__open_run_dialog_count = 0
 
         # the favourite folders and scripts, including those the filter hides.
         self.__favourite_items: list[ScriptListItem] = list()
@@ -1744,15 +1745,16 @@ class ScriptsDialog(Declarative.WindowHandler):
     def run_script(self, script_path: str) -> RunScriptDialog:
         """Run the script in a new run dialog, placed so it does not cover this dialog."""
         session = RunScriptSession(self.__document_controller, script_path)
+        Registry.register_component(weakref.ref(session), {'script-session'})
         run_dialog = RunScriptDialog(self.__document_controller, session)
         position = self.__get_next_run_dialog_position()
-        self.__open_run_dialog_count += 1
+        ScriptsDialog.__run_dialogs[id(run_dialog)] = run_dialog
         old_on_close = run_dialog.on_close
 
         def run_dialog_closed() -> None:
-            self.__open_run_dialog_count -= 1
             if callable(old_on_close):
                 old_on_close()
+            ScriptsDialog.__run_dialogs.pop(id(run_dialog), None)
 
         run_dialog.on_close = run_dialog_closed
         run_dialog.show(position=position)
@@ -2121,5 +2123,5 @@ class ScriptsDialog(Declarative.WindowHandler):
         # if this dialog fits on the screen but a run dialog to its right would not, place it on the left instead.
         if position.x + size.width <= screen_size.width < x + run_dialog_width and position.x - gap - run_dialog_width >= 0:
             x = position.x - gap - run_dialog_width
-        cascade = self.run_dialog_cascade_offset * (self.__open_run_dialog_count % 8)
+        cascade = self.run_dialog_cascade_offset * (len(ScriptsDialog.__run_dialogs) % 8)
         return Geometry.IntPoint(x=x + cascade, y=position.y + cascade)
