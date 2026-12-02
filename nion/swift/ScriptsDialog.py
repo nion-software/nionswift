@@ -799,6 +799,11 @@ class RunScriptUISession(RunScriptSession):
         return self.__runner.script_path
 
     @property
+    def runner(self) -> ScriptRunner:
+        """The runner which runs the script of the session."""
+        return self.__runner
+
+    @property
     def title(self) -> str:
         """The title of the session, which is the name of its script."""
         return self.__title
@@ -1342,7 +1347,7 @@ def tabify_run_script_dialogs(document_controller: "DocumentController.DocumentC
     The Run Script dialogs close. The Run Scripts window opens at the position, if it is not already open.
     """
     dialogs = document_controller._dialogs
-    tabs_window = next((dialog for dialog in dialogs if isinstance(dialog, RunScriptTabsWindow)), None)
+    tabs_window = find_run_script_tabs_window(document_controller)
     sessions: list[RunScriptUISession] = list()
     for dialog in dialogs:
         if isinstance(dialog, RunScriptDialog):
@@ -1357,6 +1362,13 @@ def tabify_run_script_dialogs(document_controller: "DocumentController.DocumentC
         tabs_window = RunScriptTabsWindow(document_controller, sessions)
         tabs_window.show(position=position)
     return tabs_window
+
+
+def find_run_script_tabs_window(document_controller: "DocumentController.DocumentController") -> RunScriptTabsWindow | None:
+    """Return the open Run Scripts window of the document window, or None if it has none."""
+    # a Run Scripts window without sessions is closing, since it closes once its last session closes or moves to a dialog.
+    return next((dialog for dialog in document_controller._dialogs
+                 if isinstance(dialog, RunScriptTabsWindow) and dialog.sessions), None)
 
 
 class NavigationListCanvasItemDelegate(ScriptListCanvasItemDelegate):
@@ -1593,7 +1605,8 @@ def _read_script_description(script_path: str) -> str:
 class ScriptsDialog(Declarative.WindowHandler):
     """Dialog to manage favourite scripts, browse for scripts, preview them, and launch them.
 
-    Each script runs in its own RunScriptDialog, placed beside this dialog, so this dialog remains available.
+    Each script runs in a tab of the Run Scripts window, if it is open, or else in its own RunScriptDialog, placed beside
+    this dialog, so this dialog remains available.
     """
 
     script_filter_pattern = "(?<!__init__)\\.py$"
@@ -1807,10 +1820,20 @@ class ScriptsDialog(Declarative.WindowHandler):
             self.__ui.set_persistent_string("scripts_dialog/browse_directory", str(new_directory))
             self.__refresh_browse()
 
-    def run_script(self, script_path: str) -> RunScriptDialog:
-        """Run the script in a new run dialog, placed so it does not cover this dialog."""
+    def run_script(self, script_path: str) -> RunScriptDialog | RunScriptTabsWindow:
+        """Run the script in a new tab of the Run Scripts window, if it is open, or else in a new run dialog.
+
+        A new run dialog is placed so it does not cover this dialog.
+        """
         session = RunScriptUISession(self.__document_controller, script_path)
-        Registry.register_component(weakref.ref(session), {'script-session'})
+        # the registry holds the session weakly, and drops it once the session is gone.
+        Registry.register_component(weakref.ref(session, Registry.unregister_component), {'script-session'})
+        tabs_window = find_run_script_tabs_window(self.__document_controller)
+        if tabs_window:
+            tabs_window.add_sessions([session])
+            tabs_window.activate()
+            session.run_script()
+            return tabs_window
         run_dialog = RunScriptDialog(self.__document_controller, session)
         position = self.__get_next_run_dialog_position()
         ScriptsDialog.__run_dialogs[id(run_dialog)] = run_dialog
