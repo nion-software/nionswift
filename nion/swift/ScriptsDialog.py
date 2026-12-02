@@ -36,6 +36,8 @@ from nion.ui import Declarative
 from nion.ui import Dialog
 from nion.ui import UserInterface
 from nion.ui import Widgets
+from nion.ui import Window
+from nion.utils import Binding
 from nion.utils import Converter
 from nion.utils import Event
 from nion.utils import Model
