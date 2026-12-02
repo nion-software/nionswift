@@ -498,10 +498,239 @@ def _format_print_text(values: typing.Sequence[object], sep: str | None, end: st
     return (" " if sep is None else sep).join(str(value) for value in values) + ("\n" if end is None else end)
 
 
-class RunScriptSession:
-    """The runs of a single script file, which is the interactive session the script receives, with its output and prompts.
+if typing.TYPE_CHECKING:
+    from nion.swift.Facade import InteractiveSession as _InteractiveSession
+else:
+    # Facade cannot be imported at runtime, since it imports this module through DocumentController, so the protocol
+    # extends the interactive session only for type checking.
+    class _InteractiveSession(typing.Protocol):
+        pass
 
-    The script file of the session is fixed when the session is created. Each run, including Run Again, runs that file.
+
+class RunScriptSession(_InteractiveSession, typing.Protocol):
+    """What a ScriptRunner needs to run a script: the interactive session the script receives, and whether it has closed.
+
+    The runner prints its errors and the script's output to the session, and answers the script's input with
+    get_string. The session may provide these with a view, as RunScriptUISession does, or in some other way.
+    """
+
+    @property
+    def is_closed(self) -> bool:
+        """Return whether the session has closed, after which its prompts raise ScriptCancelException.
+
+        Callable from any thread.
+        """
+        ...
+
+
+class ScriptRunner:
+    """Runs a script file on a thread of its own, with a session as the interactive session the script receives.
+
+    Each run reloads the modules within the favourite script folders, then compiles the script and executes it, calling
+    its script_main or _internal_main function if it has one. The output of the script goes to the session. Once the
+    script ends, or fails to load, the runner calls on_ended on the script thread.
+    """
+
+    def __init__(self, document_controller: DocumentController.DocumentController, session: RunScriptSession,
+                 script_path: str, on_ended: typing.Callable[[], None]) -> None:
+        self.__document_controller = document_controller
+        self.__session = session
+        self.__script_path = script_path
+        self.__on_ended = on_ended
+
+        self.__cancelled = False
+
+        self.__thread: threading.Thread | None = None
+
+        # where the output of the most recent run goes. confined to the main thread.
+        self.__output_redirection: Utility.OutputRedirection | None = None
+
+        # stopping the runner interrupts the API calls of its scripts until the script thread ends, so that a call
+        # waiting for the main thread, which waits for the script thread, stops waiting.
+        self.__queued_call_interruption = FacadeQueued.QueuedCallInterruption(lambda: ScriptCancelException(_("The script was cancelled.")))  # type: ignore
+
+        # modules within the favourite script folders are reloaded before each run.
+        app = typing.cast(typing.Any, document_controller.app)  # trick typing
+        profile: Profile.Profile | None = app.profile if app else None
+        self.__new_path_entries: list[str] = list()
+        for script_item in (profile.script_items if profile else list()):
+            if isinstance(script_item, Profile.FolderScriptItem) and script_item.folder_path:
+                full_path = os.path.abspath(script_item.folder_path)
+                self.__new_path_entries.append(full_path)
+                if full_path not in sys.path:
+                    sys.path.append(full_path)
+
+    @property
+    def script_path(self) -> str:
+        """The path of the script file the runner runs."""
+        return self.__script_path
+
+    @property
+    def cancelled(self) -> bool:
+        """Whether the user has cancelled the current run."""
+        return self.__cancelled
+
+    def cancel(self) -> None:
+        """Cancel the current run, interrupting the API calls of its script. Call on the main thread."""
+        self.__cancelled = True
+        self.__queued_call_interruption.interrupt()
+
+    def end_output_redirection(self) -> None:
+        """End the output redirection of the most recent run, so that later output of its threads goes to sys.stdout.
+
+        Call on the main thread.
+        """
+        if self.__output_redirection:
+            self.__output_redirection.end()
+            self.__output_redirection = None
+
+    def stop(self) -> None:
+        """Interrupt the API calls of the script and wait for its thread to end.
+
+        Call on the main thread, once the session has closed, since the runner does not run again.
+        """
+        self.__queued_call_interruption.make_exception = lambda: ScriptCancelException(_("The Run Script dialog was closed."))
+        self.__queued_call_interruption.interrupt()
+        if self.__thread:
+            self.__thread.join()
+        self.__queued_call_interruption.reset()
+
+    def run(self) -> None:
+        """Run the script on a thread of its own. Call on the main thread, after ending the earlier output redirection."""
+        # each run starts uncancelled, so that "Run Again" after a cancel runs the script as a new dialog would. both
+        # change on the main thread, so a cancel made before the script starts is not lost.
+        self.__cancelled = False
+        self.__queued_call_interruption.reset()
+
+        run_script = self.__load()
+
+        def run_thread() -> None:
+            if run_script:
+                try:
+                    run_script()
+                except Exception:
+                    pass
+            self.__on_ended()
+
+        self.__thread = threading.Thread(target=run_thread)
+        self.__thread.start()
+
+    def __load(self) -> typing.Callable[[], None] | None:
+        """Return a function which executes the script, or None after printing why the script failed to load."""
+        session = self.__session
+        script_path = self.__script_path
+
+        # Reload modules that are in on of the script folders.
+        current_modules = list(sys.modules.values())
+        for module in current_modules:
+            for path in self.__new_path_entries:
+                try:
+                    do_reload = os.path.abspath(module.__file__ or str())[:len(path)] == path
+                except (AttributeError, ValueError, TypeError):
+                    pass
+                else:
+                    try:
+                        if do_reload:
+                            importlib.reload(module)
+                    except Exception:
+                        session.print(traceback.format_stack())
+                        session.print(traceback.format_exc())
+                        return None
+
+        script_name = os.path.basename(script_path)
+
+        try:
+            with open(script_path) as f:
+                script = f.read()
+
+            script_ast = ast.parse(script, script_name, 'exec')
+        except Exception as e:
+            session.print(str(e))
+            return None
+
+        class AddCallFunctionNodeTransformer(ast.NodeTransformer):
+            def __init__(self, func_id: str, arg_id: str) -> None:
+                self.__func_id = func_id
+                self.__arg_id = arg_id
+
+            def visit_Module(self, node: typing.Any) -> typing.Any:
+                name_expr = ast.Name(id=self.__func_id, ctx=ast.Load())
+                arg_expr = ast.Name(id=self.__arg_id, ctx=ast.Load())
+                call_expr = ast.Expr(value=ast.Call(func=name_expr, args=[arg_expr], keywords=[]))
+                new_node = copy.deepcopy(node)
+                new_node.body.append(call_expr)
+                ast.fix_missing_locations(new_node)
+                return new_node
+
+        is_script_main = False
+        is_internal_main = False
+
+        # if script_main exists, add a node to call it
+        for node in script_ast.body:
+            if getattr(node, "name", None) == "script_main":
+                script_ast = AddCallFunctionNodeTransformer('script_main', 'api_broker').visit(script_ast)
+                is_script_main = True
+
+        # if _internal_main exists, add a node to call it
+        if not is_script_main:
+            for node in script_ast.body:
+                if getattr(node, "name", None) == "_internal_main":
+                    script_ast = AddCallFunctionNodeTransformer('_internal_main', '_window').visit(script_ast)
+                    is_internal_main = True
+
+        compiled = compile(script_ast, script_name, 'exec')
+
+        print_fn = session.print
+
+        class StdoutCatcher:
+            def write(self, stuff: str) -> None:
+                print_fn(stuff, end=str())
+
+            def flush(self) -> None:
+                pass
+
+        # the redirection lasts until the session closes or runs again, so that a thread the script starts with a copy
+        # of its context writes to the session after the script returns.
+        stdout = StdoutCatcher()
+        output_redirection = Utility.OutputRedirection(stdout, stdout)
+        self.__output_redirection = output_redirection
+
+        # the script's print writes to this run's redirection from any thread, with the sep and end arguments of the
+        # built-in print, and to sys.stdout once the run has ended.
+        def script_print(*values: object, sep: str | None = " ", end: str | None = "\n") -> None:
+            text = _format_print_text(values, sep, end)
+            if not output_redirection.write(text, False):
+                sys.stdout.write(text)
+
+        def run_script() -> None:
+            try:
+                g: typing.Dict[str, typing.Any] = dict()
+                api_broker: Facade.InteractiveAPIBroker = InteractiveScriptAPIBroker(session, self.__queued_call_interruption)
+                g["api_broker"] = api_broker
+                g["print"] = script_print
+                g["input"] = session.get_string
+
+                if is_internal_main:
+                    g["_window"] = self.__document_controller
+
+                with output_redirection.redirect():
+                    try:
+                        exec(compiled, g)
+                    except ScriptCancelException as e:
+                        if not session.is_closed:
+                            session.print(_("Script canceled by user."))
+            except Exception:
+                session.print(traceback.format_stack())
+                session.print("{}: {}".format(_("Error"), traceback.format_exc()))
+
+        return run_script
+
+
+class RunScriptUISession(RunScriptSession):
+    """The session of a script run in a Run Script dialog or tab, with its output and prompts, and the view of them.
+
+    The session runs a single script file with its runner. The script file is fixed when the session is created. Each
+    run, including Run Again, runs that file.
     """
 
     def __init__(self, document_controller: "DocumentController.DocumentController", script_path: str):
@@ -509,25 +738,10 @@ class RunScriptSession:
 
         self.ui = ui
         self.document_controller = document_controller
-        self.__script_path = script_path
-
-        app = typing.cast(typing.Any, self.document_controller.app)  # trick typing
-        self.__profile: typing.Optional[Profile.Profile] = app.profile if app else None
 
         self.__title = os.path.splitext(os.path.basename(script_path))[0]
         # called on the main thread when the user asks to close the session, such as with Close once the script ends.
         self.on_request_close: typing.Callable[[], None] | None = None
-
-        self.__cancelled = False
-
-        self.__thread: typing.Optional[threading.Thread] = None
-
-        # where the output of the most recent run goes. confined to the main thread.
-        self.__output_redirection: Utility.OutputRedirection | None = None
-
-        # closing the session interrupts the API calls of its scripts until the script thread ends, so that a call
-        # waiting for the main thread, which waits for the script thread, stops waiting.
-        self.__queued_call_interruption = FacadeQueued.QueuedCallInterruption(lambda: ScriptCancelException(_("The script was cancelled.")))  # type: ignore
 
         # the view of the session, if it has one. confined to the main thread.
         self.__output_widget: UserInterface.TextEditWidget | None = None
@@ -537,15 +751,6 @@ class RunScriptSession:
         # builds the message box below the output, or None for the Cancel row, kept so that each view shows the same
         # message box. confined to the main thread.
         self.__message_builder: typing.Callable[[UserInterface.BoxWidget], None] | None = None
-
-        # modules within the favourite script folders are reloaded before each run.
-        self.__new_path_entries: list[str] = list()
-        for script_item in (self.__profile.script_items if self.__profile else list()):
-            if isinstance(script_item, Profile.FolderScriptItem) and script_item.folder_path:
-                full_path = os.path.abspath(script_item.folder_path)
-                self.__new_path_entries.append(full_path)
-                if full_path not in sys.path:
-                    sys.path.append(full_path)
 
         self.__lock = threading.RLock()
 
@@ -561,24 +766,21 @@ class RunScriptSession:
         # confined to the main thread.
         self.__output_line_ended = False
 
+        self.__runner = ScriptRunner(document_controller, self, script_path, self.__run_ended)
+
     def close(self) -> None:
         # the session closes once, on the main thread, which is the only thread that sets is_closed.
         if self.__is_closed:
             return
         # the redirection ends before the session closes, since output written in the redirection after the close would
         # go through the closed session's print to sys.stdout, and from there back into the redirection.
-        if self.__output_redirection:
-            self.__output_redirection.end()
+        self.__runner.end_output_redirection()
         with self.__lock:
             self.__is_closed = True
             sync_events = list(self.__sync_events)
         for sync_event in sync_events:
             sync_event.set()
-        self.__queued_call_interruption.make_exception = lambda: ScriptCancelException(_("The Run Script dialog was closed."))
-        self.__queued_call_interruption.interrupt()
-        if self.__thread:
-            self.__thread.join()
-        self.__queued_call_interruption.reset()
+        self.__runner.stop()
         self.release_view()
         self.on_request_close = None
         self.document_controller.clear_task("ui_" + str(id(self)))
@@ -594,7 +796,7 @@ class RunScriptSession:
     @property
     def script_path(self) -> str:
         """The path of the script file the session runs."""
-        return self.__script_path
+        return self.__runner.script_path
 
     @property
     def title(self) -> str:
@@ -603,7 +805,7 @@ class RunScriptSession:
 
     @property
     def cancelled(self) -> bool:
-        return self.__cancelled
+        return self.__runner.cancelled
 
     def request_close(self) -> None:
         """Ask the host of the session to close it. Call on the main thread."""
@@ -666,12 +868,8 @@ class RunScriptSession:
                 message_column.add(self.__make_cancel_row())
 
     def __make_cancel_row(self) -> UserInterface.BoxWidget:
-        def cancel_script() -> None:
-            self.__cancelled = True
-            self.__queued_call_interruption.interrupt()
-
         cancel_button = self.ui.create_push_button_widget(_("Cancel"))
-        cancel_button.on_clicked = cancel_script
+        cancel_button.on_clicked = self.__runner.cancel
         cancel_row = self.ui.create_row_widget()
         cancel_row.add_stretch()
         cancel_row.add(cancel_button)
@@ -680,35 +878,8 @@ class RunScriptSession:
 
     def run_script(self) -> None:
         """Run the script of the session, replacing the output of any earlier run. Call on the main thread."""
-        script_path = self.__script_path
-
-        # each run starts uncancelled, so that "Run Again" after a cancel runs the script as a new dialog would. both
-        # change on the main thread, so a cancel made before the script starts is not lost.
-        self.__cancelled = False
-        self.__queued_call_interruption.reset()
-
         # output from threads of an earlier run goes to the Output panel rather than mixing with this run's output.
-        if self.__output_redirection:
-            self.__output_redirection.end()
-            self.__output_redirection = None
-
-        # Reload modules that are in on of the script folders.
-        current_modules = list(sys.modules.values())
-        for module in current_modules:
-            for path in self.__new_path_entries:
-                try:
-                    do_reload = os.path.abspath(module.__file__ or str())[:len(path)] == path
-                except (AttributeError, ValueError, TypeError):
-                    pass
-                else:
-                    try:
-                        if do_reload:
-                            importlib.reload(module)
-                    except Exception:
-                        self.print(traceback.format_stack())
-                        self.print(traceback.format_exc())
-                        self.continue_after_parse_error()
-                        return
+        self.__runner.end_output_redirection()
 
         # output an earlier run's threads queued before its redirection ended is dropped with that run's text.
         with self.__lock:
@@ -716,122 +887,16 @@ class RunScriptSession:
         self.__set_output_text(str())
         self.__output_line_ended = False
 
-        script_name = os.path.basename(script_path)
+        self.__runner.run()
 
-        try:
-            with open(script_path) as f:
-                script = f.read()
-
-            script_ast = ast.parse(script, script_name, 'exec')
-        except Exception as e:
-            self.print(str(e))
-            self.continue_after_parse_error()
-            return
-
-        class AddCallFunctionNodeTransformer(ast.NodeTransformer):
-            def __init__(self, func_id: str, arg_id: str) -> None:
-                self.__func_id = func_id
-                self.__arg_id = arg_id
-
-            def visit_Module(self, node: typing.Any) -> typing.Any:
-                name_expr = ast.Name(id=self.__func_id, ctx=ast.Load())
-                arg_expr = ast.Name(id=self.__arg_id, ctx=ast.Load())
-                call_expr = ast.Expr(value=ast.Call(func=name_expr, args=[arg_expr], keywords=[]))
-                new_node = copy.deepcopy(node)
-                new_node.body.append(call_expr)
-                ast.fix_missing_locations(new_node)
-                return new_node
-
-        is_script_main = False
-        is_internal_main = False
-
-        # if script_main exists, add a node to call it
-        for node in script_ast.body:
-            if getattr(node, "name", None) == "script_main":
-                script_ast = AddCallFunctionNodeTransformer('script_main', 'api_broker').visit(script_ast)
-                is_script_main = True
-
-        # if _internal_main exists, add a node to call it
-        if not is_script_main:
-            for node in script_ast.body:
-                if getattr(node, "name", None) == "_internal_main":
-                    script_ast = AddCallFunctionNodeTransformer('_internal_main', '_window').visit(script_ast)
-                    is_internal_main = True
-
-        compiled = compile(script_ast, script_name, 'exec')
-
-        print_fn = self.print
-
-        class StdoutCatcher:
-            def write(self, stuff: str) -> None:
-                print_fn(stuff, end=str())
-
-            def flush(self) -> None:
-                pass
-
-        # the redirection lasts until the dialog closes or runs again, so that a thread the script starts with a copy of
-        # its context writes to this dialog after the script returns.
-        stdout = StdoutCatcher()
-        output_redirection = Utility.OutputRedirection(stdout, stdout)
-        self.__output_redirection = output_redirection
-
-        # the script's print writes to this run's redirection from any thread, with the sep and end arguments of the
-        # built-in print, and to sys.stdout once the run has ended.
-        def script_print(*values: object, sep: str | None = " ", end: str | None = "\n") -> None:
-            text = _format_print_text(values, sep, end)
-            if not output_redirection.write(text, False):
-                sys.stdout.write(text)
-
-        def run_it(compiled: typing.Any, interactive_session: RunScriptSession) -> None:
-            try:
-                g: typing.Dict[str, typing.Any] = dict()
-                api_broker: Facade.InteractiveAPIBroker = InteractiveScriptAPIBroker(interactive_session, self.__queued_call_interruption)
-                g["api_broker"] = api_broker
-                g["print"] = script_print
-                g["input"] = self.get_string
-
-                if is_internal_main:
-                    g["_window"] = self.document_controller
-
-                with output_redirection.redirect():
-                    try:
-                        exec(compiled, g)
-                    except ScriptCancelException as e:
-                        if not self.__is_closed:
-                            self.print(_("Script canceled by user."))
-            except Exception:
-                self.print(traceback.format_stack())
-                self.print("{}: {}".format(_("Error"), traceback.format_exc()))
-
-        self.run(functools.partial(run_it, compiled))
-
-    def continue_after_parse_error(self) -> None:
-        def func_continue() -> None:
+    # called on the script thread once the script ends, or fails to load, to offer to run it again.
+    def __run_ended(self) -> None:
+        if not self.__is_closed:
             try:
                 result = self.confirm(_("Finished"), _("Run Again"), _("Close"))
             except ScriptCancelException:
                 return
             self.__queue_work("run_", self.run_script if result else self.request_close)
-
-        self.__thread = threading.Thread(target=func_continue)
-        self.__thread.start()
-
-    def run(self, func: typing.Callable[[RunScriptSession], None]) -> None:
-        def func_run(func: typing.Callable[[RunScriptSession], None]) -> None:
-            try:
-                func(self)
-            except Exception:
-                pass
-
-            if not self.__is_closed:
-                try:
-                    result = self.confirm(_("Finished"), _("Run Again"), _("Close"))
-                except ScriptCancelException:
-                    return
-                self.__queue_work("run_", self.run_script if result else self.request_close)
-
-        self.__thread = threading.Thread(target=func_run, args=(func,))
-        self.__thread.start()
 
     def __handle_output_and_q(self) -> None:
         func = None
@@ -1049,14 +1114,14 @@ class RunScriptDialog(Dialog.ActionDialog):
     __frame_offset = Geometry.IntPoint()
 
     def __init__(self, document_controller: "DocumentController.DocumentController",
-                 session: RunScriptSession) -> None:
+                 session: RunScriptUISession) -> None:
         ui = document_controller.ui
         super().__init__(ui, _("Scripts"), parent_window=document_controller)
 
         self.ui = ui
         self.document_controller = document_controller
 
-        self.__session: RunScriptSession | None = session
+        self.__session: RunScriptUISession | None = session
         self.title = session.title
 
         tabify_button = ui.create_push_button_widget(_("Tabify"))
@@ -1086,7 +1151,7 @@ class RunScriptDialog(Dialog.ActionDialog):
         return self._document_window.position - RunScriptDialog.__frame_offset
 
     @property
-    def session(self) -> RunScriptSession | None:
+    def session(self) -> RunScriptUISession | None:
         """The session the dialog shows, or None once the session has moved to a tab."""
         return self.__session
 
@@ -1099,7 +1164,7 @@ class RunScriptDialog(Dialog.ActionDialog):
         if self.__session:
             self.__session.run_script()
 
-    def _take_session(self) -> RunScriptSession | None:
+    def _take_session(self) -> RunScriptUISession | None:
         """Return the session of the dialog, released from the dialog so that it outlives the dialog."""
         session = self.__session
         if session:
@@ -1130,17 +1195,17 @@ class RunScriptTabsWindow(Dialog.ActionDialog):
     __frame_offset = Geometry.IntPoint()
 
     def __init__(self, document_controller: "DocumentController.DocumentController",
-                 sessions: typing.Sequence[RunScriptSession]) -> None:
+                 sessions: typing.Sequence[RunScriptUISession]) -> None:
         ui = document_controller.ui
         super().__init__(ui, _("Run Scripts"), parent_window=document_controller)
 
         self.ui = ui
         self.document_controller = document_controller
 
-        self.__sessions: list[RunScriptSession] = list()
+        self.__sessions: list[RunScriptUISession] = list()
         # the tab widget and the sessions of its tabs, in order.
         self.__tab_widget: UserInterface.TabWidget | None = None
-        self.__tab_sessions: list[RunScriptSession] = list()
+        self.__tab_sessions: list[RunScriptUISession] = list()
         self.__is_closed = False
 
         break_button = ui.create_push_button_widget(_("Split Tabs"))
@@ -1179,10 +1244,10 @@ class RunScriptTabsWindow(Dialog.ActionDialog):
         return self._document_window.position - RunScriptTabsWindow.__frame_offset
 
     @property
-    def sessions(self) -> typing.Sequence[RunScriptSession]:
+    def sessions(self) -> typing.Sequence[RunScriptUISession]:
         return list(self.__sessions)
 
-    def add_sessions(self, sessions: typing.Sequence[RunScriptSession]) -> None:
+    def add_sessions(self, sessions: typing.Sequence[RunScriptUISession]) -> None:
         """Add a tab for each session and show the first of them."""
         for session in sessions:
             self.__sessions.append(session)
@@ -1201,7 +1266,7 @@ class RunScriptTabsWindow(Dialog.ActionDialog):
         self.request_close()
         return run_dialogs
 
-    def __take_sessions(self) -> list[RunScriptSession]:
+    def __take_sessions(self) -> list[RunScriptUISession]:
         sessions = self.__sessions
         for session in sessions:
             session.release_view()
@@ -1209,7 +1274,7 @@ class RunScriptTabsWindow(Dialog.ActionDialog):
         self.__sessions = list()
         return sessions
 
-    def __close_session(self, session: RunScriptSession) -> None:
+    def __close_session(self, session: RunScriptUISession) -> None:
         index = self.__sessions.index(session)
         self.__sessions.pop(index)
         session.close()
@@ -1248,7 +1313,7 @@ class RunScriptTabsWindow(Dialog.ActionDialog):
 
         self.document_controller.add_task("rebuild_tabs_" + str(id(self)), rebuild)
 
-    def __rebuild(self, current_session: RunScriptSession | None) -> None:
+    def __rebuild(self, current_session: RunScriptUISession | None) -> None:
         # a tab can be neither removed nor renamed, so each change to the tabs replaces the tab widget, with a new view
         # of each session. the current tab stays current, or the one at its index if it has closed.
         current_index = 0
@@ -1278,7 +1343,7 @@ def tabify_run_script_dialogs(document_controller: "DocumentController.DocumentC
     """
     dialogs = document_controller._dialogs
     tabs_window = next((dialog for dialog in dialogs if isinstance(dialog, RunScriptTabsWindow)), None)
-    sessions: list[RunScriptSession] = list()
+    sessions: list[RunScriptUISession] = list()
     for dialog in dialogs:
         if isinstance(dialog, RunScriptDialog):
             session = dialog._take_session()
@@ -1744,7 +1809,7 @@ class ScriptsDialog(Declarative.WindowHandler):
 
     def run_script(self, script_path: str) -> RunScriptDialog:
         """Run the script in a new run dialog, placed so it does not cover this dialog."""
-        session = RunScriptSession(self.__document_controller, script_path)
+        session = RunScriptUISession(self.__document_controller, script_path)
         Registry.register_component(weakref.ref(session), {'script-session'})
         run_dialog = RunScriptDialog(self.__document_controller, session)
         position = self.__get_next_run_dialog_position()
