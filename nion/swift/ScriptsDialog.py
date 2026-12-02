@@ -1026,6 +1026,16 @@ class RunScriptSession:
         self.__accept_reject(prompt, button_label, None, False)
 
 
+def _make_title_row(ui: UserInterface.UserInterface, button: UserInterface.PushButtonWidget,
+                    left_button: UserInterface.PushButtonWidget | None = None) -> UserInterface.BoxWidget:
+    # the button is at the top right of the window, below the close box of its title bar, and the left button, if any,
+    # is at the top left.
+    row = ui.create_row_widget()
+    if left_button:
+        row.add(left_button)
+    row.add_stretch()
+    row.add(button)
+    return row
 class RunScriptDialog(Dialog.ActionDialog):
     """A modeless dialog showing a script run, its session, with the script's output and any prompts it makes.
 
@@ -1044,8 +1054,12 @@ class RunScriptDialog(Dialog.ActionDialog):
         self.__session: RunScriptSession | None = session or RunScriptSession(document_controller)
         self.title = self.__session.title
 
+        tabify_button = ui.create_push_button_widget(_("Tabify"))
+        tabify_button.tool_tip = _("Show the open Run Script dialogs as tabs of a single window")
+        tabify_button.on_clicked = self.__tabify_later
 
-
+        self.content.add(_make_title_row(ui, tabify_button))
+        self.content.add_spacing(6)
         self.content.add(self.__session.create_view())
 
         def title_changed(title: str) -> None:
@@ -1095,7 +1109,196 @@ class RunScriptDialog(Dialog.ActionDialog):
             self.__session = None
         return session
 
+    def __tabify_later(self) -> None:
+        # tabifying closes this dialog, so tabify once its button has finished handling the click.
+        position = self.frame_position
 
+        def tabify() -> None:
+            if self.__session:
+                tabify_run_script_dialogs(self.document_controller, position)
+
+        self.document_controller.add_task("tabify_run_script_dialogs", tabify)
+
+
+class RunScriptTabsWindow(Dialog.ActionDialog):
+    """A modeless window showing the sessions of Run Script dialogs as tabs, each named by the title of its dialog.
+
+    Break moves each session back into a Run Script dialog of its own. Close closes the session of the current tab, and
+    closing the window closes all its sessions.
+    """
+
+    break_cascade_offset = 24
+    __frame_offset = Geometry.IntPoint()
+
+    def __init__(self, document_controller: "DocumentController.DocumentController",
+                 sessions: typing.Sequence[RunScriptSession]) -> None:
+        ui = document_controller.ui
+        super().__init__(ui, _("Run Scripts"), parent_window=document_controller)
+
+        self.ui = ui
+        self.document_controller = document_controller
+
+        self.__sessions: list[RunScriptSession] = list()
+        self.__title_changed_listeners: list[Event.EventListener] = list()
+        # the tab widget and the sessions of its tabs, in order.
+        self.__tab_widget: UserInterface.TabWidget | None = None
+        self.__tab_sessions: list[RunScriptSession] = list()
+        self.__is_closed = False
+
+        break_button = ui.create_push_button_widget(_("Split Tabs"))
+        break_button.tool_tip = _("Show each tab in a Run Script dialog of its own")
+        break_button.on_clicked = self.__break_later
+
+        close_button = ui.create_push_button_widget(_("Close Tab"))
+        close_button.tool_tip = _("Close the script of the current tab and remove its tab")
+        close_button.on_clicked = self.__close_current_tab_later
+
+        self.__tabs_column = ui.create_column_widget()
+
+        self.content.add(_make_title_row(ui, break_button, close_button))
+        self.content.add_spacing(6)
+        self.content.add(self.__tabs_column)
+
+        self.add_sessions(sessions)
+
+    def close(self) -> None:
+        self.__is_closed = True
+        self.document_controller.clear_task("rebuild_tabs_" + str(id(self)))
+        self.document_controller.clear_task("break_tabs_" + str(id(self)))
+        self.document_controller.clear_task("close_tab_" + str(id(self)))
+        for session in self.__take_sessions():
+            session.close()
+        super().close()
+		
+    def show(self, *, size: Geometry.IntSize | None = None, position: Geometry.IntPoint | None = None) -> None:
+        super().show(size=size, position=position)
+        if position is not None:
+            RunScriptTabsWindow.__frame_offset = self._document_window.position - position
+
+    @property
+    def frame_position(self) -> Geometry.IntPoint:
+        """The position to show a window at to place it where this window is."""
+        return self._document_window.position - RunScriptTabsWindow.__frame_offset
+
+    @property
+    def sessions(self) -> typing.Sequence[RunScriptSession]:
+        return list(self.__sessions)
+
+    def add_sessions(self, sessions: typing.Sequence[RunScriptSession]) -> None:
+        """Add a tab for each session and show the first of them."""
+        for session in sessions:
+            self.__sessions.append(session)
+            self.__title_changed_listeners.append(session.title_changed_event.listen(lambda title: self.__rebuild_later()))
+            session.on_request_close = functools.partial(self.__close_session, session)
+        self.__rebuild(sessions[0] if sessions else None)
+
+    def break_tabs(self) -> list[RunScriptDialog]:
+        """Move each session into a Run Script dialog of its own, cascaded from this window, and close this window."""
+        position = self.frame_position
+        run_dialogs: list[RunScriptDialog] = list()
+        for index, session in enumerate(self.__take_sessions()):
+            run_dialog = RunScriptDialog(self.document_controller, session)
+            offset = self.break_cascade_offset * (index % 8)
+            run_dialog.show(position=Geometry.IntPoint(x=position.x + offset, y=position.y + offset))
+            run_dialogs.append(run_dialog)
+        self.request_close()
+        return run_dialogs
+
+    def __take_sessions(self) -> list[RunScriptSession]:
+        sessions = self.__sessions
+        for session in sessions:
+            session.release_view()
+            session.on_request_close = None
+        for title_changed_listener in self.__title_changed_listeners:
+            title_changed_listener.close()
+        self.__sessions = list()
+        self.__title_changed_listeners = list()
+        return sessions
+
+    def __close_session(self, session: RunScriptSession) -> None:
+        index = self.__sessions.index(session)
+        self.__sessions.pop(index)
+        self.__title_changed_listeners.pop(index).close()
+        session.close()
+        if self.__sessions:
+            self.__rebuild_later()
+        else:
+            self.request_close()
+
+    def __break_later(self) -> None:
+        # breaking closes this window, so break once its button has finished handling the click.
+        def break_tabs() -> None:
+            if not self.__is_closed:
+                self.break_tabs()
+
+        self.document_controller.add_task("break_tabs_" + str(id(self)), break_tabs)
+
+    def __close_current_tab_later(self) -> None:
+        # closing the session of the current tab rebuilds the tabs, or closes this window if it is the last, so close it
+        # once its button has finished handling the click.
+        tab_widget = self.__tab_widget
+        current_index = tab_widget.current_index if tab_widget else -1
+        if not 0 <= current_index < len(self.__tab_sessions):
+            return
+        session = self.__tab_sessions[current_index]
+
+        def close_session() -> None:
+            if not self.__is_closed and session in self.__sessions:
+                self.__close_session(session)
+
+        self.document_controller.add_task("close_tab_" + str(id(self)), close_session)
+
+    def __rebuild_later(self) -> None:
+        def rebuild() -> None:
+            if not self.__is_closed:
+                self.__rebuild(None)
+
+        self.document_controller.add_task("rebuild_tabs_" + str(id(self)), rebuild)
+
+    def __rebuild(self, current_session: RunScriptSession | None) -> None:
+        # a tab can be neither removed nor renamed, so each change to the tabs replaces the tab widget, with a new view
+        # of each session. the current tab stays current, or the one at its index if it has closed.
+        current_index = 0
+        if self.__tab_widget:
+            current_index = self.__tab_widget.current_index
+            if not current_session and 0 <= current_index < len(self.__tab_sessions):
+                current_session = self.__tab_sessions[current_index]
+        for session in self.__sessions:
+            session.release_view()
+        self.__tabs_column.remove_all()
+        tab_widget = self.ui.create_tab_widget()
+        for session in self.__sessions:
+            tab_widget.add(session.create_view(), session.title)
+        if current_session in self.__sessions:
+            current_index = self.__sessions.index(current_session)
+        tab_widget.current_index = max(0, min(current_index, len(self.__sessions) - 1))
+        self.__tabs_column.add(tab_widget)
+        self.__tab_widget = tab_widget
+        self.__tab_sessions = list(self.__sessions)
+
+
+def tabify_run_script_dialogs(document_controller: "DocumentController.DocumentController",
+                              position: Geometry.IntPoint | None = None) -> RunScriptTabsWindow:
+    """Move the sessions of the open Run Script dialogs of the document window into the tabs of its Run Scripts window.
+
+    The Run Script dialogs close. The Run Scripts window opens at the position, if it is not already open.
+    """
+    dialogs = document_controller._dialogs
+    tabs_window = next((dialog for dialog in dialogs if isinstance(dialog, RunScriptTabsWindow)), None)
+    sessions: list[RunScriptSession] = list()
+    for dialog in dialogs:
+        if isinstance(dialog, RunScriptDialog):
+            session = dialog._take_session()
+            if session:
+                sessions.append(session)
+            dialog.request_close()
+    if tabs_window:
+        tabs_window.add_sessions(sessions)
+        tabs_window.activate()
+    else:
+        tabs_window = RunScriptTabsWindow(document_controller, sessions)
+        tabs_window.show(position=position)
+    return tabs_window
 
 
 class NavigationListCanvasItemDelegate(ScriptListCanvasItemDelegate):
