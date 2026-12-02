@@ -36,6 +36,7 @@ from nion.ui import Dialog
 from nion.ui import UserInterface
 from nion.ui import Widgets
 from nion.utils import Converter
+from nion.utils import Event
 from nion.utils import Model
 from nion.utils import Selection
 from nion.utils import Geometry
@@ -496,18 +497,23 @@ def _format_print_text(values: typing.Sequence[object], sep: str | None, end: st
     return (" " if sep is None else sep).join(str(value) for value in values) + ("\n" if end is None else end)
 
 
-class RunScriptDialog(Dialog.ActionDialog):
-    """A modeless dialog to run a single script, displaying its output and any prompts it makes."""
+class RunScriptSession:
+    """The run of a single script, which is the interactive session the script receives, with its output and prompts."""
 
     def __init__(self, document_controller: "DocumentController.DocumentController"):
         ui = document_controller.ui
-        super().__init__(ui, _("Scripts"), parent_window=document_controller)
 
         self.ui = ui
         self.document_controller = document_controller
 
         app = typing.cast(typing.Any, self.document_controller.app)  # trick typing
         self.__profile: typing.Optional[Profile.Profile] = app.profile if app else None
+
+        self.__title = _("Scripts")
+        # fired with the new title, on the main thread.
+        self.title_changed_event = Event.Event()
+        # called on the main thread when the user asks to close the session, such as with Close once the script ends.
+        self.on_request_close: typing.Callable[[], None] | None = None
 
         self.__cancelled = False
 
@@ -516,22 +522,18 @@ class RunScriptDialog(Dialog.ActionDialog):
         # where the output of the most recent run goes. confined to the main thread.
         self.__output_redirection: Utility.OutputRedirection | None = None
 
-        # closing the dialog interrupts the API calls of its scripts until the script thread ends, so that a call
+        # closing the session interrupts the API calls of its scripts until the script thread ends, so that a call
         # waiting for the main thread, which waits for the script thread, stops waiting.
         self.__queued_call_interruption = FacadeQueued.QueuedCallInterruption(lambda: ScriptCancelException(_("The script was cancelled.")))  # type: ignore
 
-        properties = dict()
-        properties["min-height"] = 180
-        properties["min-width"] = 540
-
-        self.__output_widget = self.ui.create_text_edit_widget(properties)
-        self.__output_widget.widget_id = "output"
-        self.__output_widget.set_text_font(Panel.Panel.get_monospace_text_font())
-        self.__output_widget.set_line_height_proportional(Panel.Panel.get_monospace_proportional_line_height())
-
-        self.__message_column = ui.create_column_widget()
-
-        self.__message_column.add(self.__make_cancel_row())
+        # the view of the session, if it has one. confined to the main thread.
+        self.__output_widget: UserInterface.TextEditWidget | None = None
+        self.__message_column: UserInterface.BoxWidget | None = None
+        # the output, kept while the session has no view, so that the next view shows it. confined to the main thread.
+        self.__output_text = str()
+        # builds the message box below the output, or None for the Cancel row, kept so that each view shows the same
+        # message box. confined to the main thread.
+        self.__message_builder: typing.Callable[[UserInterface.BoxWidget], None] | None = None
 
         # modules within the favourite script folders are reloaded before each run.
         self.__new_path_entries: list[str] = list()
@@ -542,16 +544,9 @@ class RunScriptDialog(Dialog.ActionDialog):
                 if full_path not in sys.path:
                     sys.path.append(full_path)
 
-        run_column = ui.create_column_widget()
-        run_column.add(self.__output_widget)
-        run_column.add_spacing(6)
-        run_column.add(self.__message_column)
-
-        self.content.add(run_column)
-
         self.__lock = threading.RLock()
 
-        # the events awaited by the script's threads, such as for a prompt or a shown array, and whether the dialog has
+        # the events awaited by the script's threads, such as for a prompt or a shown array, and whether the session has
         # closed. both change under the lock.
         self.__sync_events: typing.Set[threading.Event] = set()
         self.__is_closed = False
@@ -564,8 +559,11 @@ class RunScriptDialog(Dialog.ActionDialog):
         self.__output_line_ended = False
 
     def close(self) -> None:
-        # the redirection ends before the dialog closes, since output written in the redirection after the close would
-        # go through the closed dialog's print to sys.stdout, and from there back into the redirection.
+        # the session closes once, on the main thread, which is the only thread that sets is_closed.
+        if self.__is_closed:
+            return
+        # the redirection ends before the session closes, since output written in the redirection after the close would
+        # go through the closed session's print to sys.stdout, and from there back into the redirection.
         if self.__output_redirection:
             self.__output_redirection.end()
         with self.__lock:
@@ -578,16 +576,92 @@ class RunScriptDialog(Dialog.ActionDialog):
         if self.__thread:
             self.__thread.join()
         self.__queued_call_interruption.reset()
+        self.release_view()
+        self.on_request_close = None
         self.document_controller.clear_task("ui_" + str(id(self)))
         self.document_controller.clear_task("run_" + str(id(self)))
         self.document_controller.clear_task("show_" + str(id(self)))
         self.document_controller.clear_task("print_" + str(id(self)))
         self.document_controller.clear_task("scroll_" + str(id(self)))
-        super().close()
+
+    @property
+    def is_closed(self) -> bool:
+        return self.__is_closed
+
+    @property
+    def title(self) -> str:
+        """The title of the session, which is the name of its script once it runs."""
+        return self.__title
+
+    @title.setter
+    def title(self, value: str) -> None:
+        if value != self.__title:
+            self.__title = value
+            self.title_changed_event.fire(value)
 
     @property
     def cancelled(self) -> bool:
         return self.__cancelled
+
+    def request_close(self) -> None:
+        """Ask the host of the session to close it. Call on the main thread."""
+        if callable(self.on_request_close):
+            self.on_request_close()
+
+    def create_view(self) -> UserInterface.Widget:
+        """Return a new view of the output and the current message box of the session, which replaces any earlier view.
+
+        Call release_view before closing the view. Call on the main thread.
+        """
+        self.release_view()
+        properties = dict()
+        properties["min-height"] = 180
+        properties["min-width"] = 540
+
+        output_widget = self.ui.create_text_edit_widget(properties)
+        output_widget.widget_id = "output"
+        output_widget.set_text_font(Panel.Panel.get_monospace_text_font())
+        output_widget.set_line_height_proportional(Panel.Panel.get_monospace_proportional_line_height())
+        output_widget.text = self.__output_text
+
+        message_column = self.ui.create_column_widget()
+
+        run_column = self.ui.create_column_widget()
+        run_column.add(output_widget)
+        run_column.add_spacing(6)
+        run_column.add(message_column)
+
+        self.__output_widget = output_widget
+        self.__message_column = message_column
+        self.__build_message()
+        self.__scroll_output_to_end_after_layout()
+        return run_column
+
+    def release_view(self) -> None:
+        """Keep the output of the view of the session, if any, and stop using the view. Call on the main thread."""
+        if self.__output_widget:
+            self.__output_text = self.__output_widget.text or str()
+        self.__output_widget = None
+        self.__message_column = None
+
+    def __set_output_text(self, text: str) -> None:
+        self.__output_text = text
+        if self.__output_widget:
+            self.__output_widget.text = text
+
+    def __set_message(self, message_builder: typing.Callable[[UserInterface.BoxWidget], None] | None) -> None:
+        self.__message_builder = message_builder
+        self.__build_message()
+        self.__scroll_output_to_end_after_layout()
+
+    def __build_message(self) -> None:
+        message_column = self.__message_column
+        if message_column:
+            message_column.remove_all()
+            if self.__message_builder:
+                self.__message_builder(message_column)
+            else:
+                message_column.add(self.__make_cancel_row())
 
     def __make_cancel_row(self) -> UserInterface.BoxWidget:
         def cancel_script() -> None:
@@ -634,7 +708,7 @@ class RunScriptDialog(Dialog.ActionDialog):
         # output an earlier run's threads queued before its redirection ended is dropped with that run's text.
         with self.__lock:
             self.__output_queue.clear()
-        self.__output_widget.text = str()
+        self.__set_output_text(str())
         self.__output_line_ended = False
 
         script_name = os.path.basename(script_path)
@@ -705,7 +779,7 @@ class RunScriptDialog(Dialog.ActionDialog):
             if not output_redirection.write(text, False):
                 sys.stdout.write(text)
 
-        def run_it(compiled: typing.Any, interactive_session: RunScriptDialog) -> None:
+        def run_it(compiled: typing.Any, interactive_session: RunScriptSession) -> None:
             try:
                 g: typing.Dict[str, typing.Any] = dict()
                 api_broker: Facade.InteractiveAPIBroker = InteractiveScriptAPIBroker(interactive_session, self.__queued_call_interruption)
@@ -739,8 +813,8 @@ class RunScriptDialog(Dialog.ActionDialog):
         self.__thread = threading.Thread(target=func_continue)
         self.__thread.start()
 
-    def run(self, script_path: str, func: typing.Callable[[RunScriptDialog], None]) -> None:
-        def func_run(func: typing.Callable[[RunScriptDialog], None]) -> None:
+    def run(self, script_path: str, func: typing.Callable[[RunScriptSession], None]) -> None:
+        def func_run(func: typing.Callable[[RunScriptSession], None]) -> None:
             try:
                 func(self)
             except Exception:
@@ -759,9 +833,10 @@ class RunScriptDialog(Dialog.ActionDialog):
     def __handle_output_and_q(self) -> None:
         func = None
         with self.__lock:
-            # a closed dialog does no more work.
+            # a closed session does no more work.
             if self.__is_closed:
                 return
+            output_widget = self.__output_widget
             has_output = len(self.__output_queue) > 0
             while len(self.__output_queue) > 0:
                 text = self.__output_queue.popleft()
@@ -770,11 +845,14 @@ class RunScriptDialog(Dialog.ActionDialog):
                 self.__output_line_ended = text.endswith("\n")
                 if self.__output_line_ended:
                     text = text[:-1]
-                self.__output_widget.move_cursor_position("end")
-                self.__output_widget.insert_text(text)
-            if has_output:
+                if output_widget:
+                    output_widget.move_cursor_position("end")
+                    output_widget.insert_text(text)
+                else:
+                    self.__output_text += text
+            if has_output and output_widget:
                 # inserting text does not scroll the view, so scroll to show the inserted text.
-                self.__output_widget.scroll_to_end()
+                output_widget.scroll_to_end()
             if len(self.__q) > 0:
                 func = self.__q.popleft()
         if callable(func):
@@ -783,7 +861,11 @@ class RunScriptDialog(Dialog.ActionDialog):
     # changing the row below the output resizes the output, which can hide its last line, so scroll to the end once the
     # dialog has been laid out again.
     def __scroll_output_to_end_after_layout(self) -> None:
-        self.document_controller.add_task("scroll_" + str(id(self)), self.__output_widget.scroll_to_end)
+        def scroll_output_to_end() -> None:
+            if self.__output_widget:
+                self.__output_widget.scroll_to_end()
+
+        self.document_controller.add_task("scroll_" + str(id(self)), scroll_output_to_end)
 
     def print(self, *values: typing.Any, sep: str | None = " ", end: str | None = "\n") -> None:
         """Print the values to the output of the dialog, with the sep and end arguments of the built-in print.
@@ -815,6 +897,9 @@ class RunScriptDialog(Dialog.ActionDialog):
             result = None
 
             def perform() -> None:
+                # the text being edited, kept so that a new view of the session shows it.
+                text = str(default_str)
+
                 def accepted(text: str) -> None:
                     nonlocal result
                     result = text
@@ -823,9 +908,10 @@ class RunScriptDialog(Dialog.ActionDialog):
                 def rejected() -> None:
                     accept_event.set()
 
-                self.__message_column.remove_all()
-                pose_get_string_message_box(self.ui, self.__message_column, prompt, str(default_str), accepted, rejected)
-                self.__scroll_output_to_end_after_layout()
+                def build_message(message_column: UserInterface.BoxWidget) -> None:
+                    pose_get_string_message_box(self.ui, message_column, prompt, text, accepted, rejected)
+
+                self.__set_message(build_message)
 
             self.__queue_work("ui_", perform)
             accept_event.wait()
@@ -834,9 +920,7 @@ class RunScriptDialog(Dialog.ActionDialog):
 
         def update_message_column() -> None:
             if not self.__is_closed:
-                self.__message_column.remove_all()
-                self.__message_column.add(self.__make_cancel_row())
-                self.__scroll_output_to_end_after_layout()
+                self.__set_message(None)
         self.document_controller.add_task("ui_" + str(id(self)), update_message_column)
         if result is None:
             raise ScriptCancelException()
@@ -912,10 +996,11 @@ class RunScriptDialog(Dialog.ActionDialog):
                     result = False
                     accept_event.set()
 
-                self.__message_column.remove_all()
-                pose_confirmation_message_box(self.ui, self.__message_column, prompt, accepted, rejected, accepted_text, rejected_text, display_rejected)
-                self.__scroll_output_to_end_after_layout()
-                # self.__message_column.add(self.__make_cancel_row())
+                def build_message(message_column: UserInterface.BoxWidget) -> None:
+                    pose_confirmation_message_box(self.ui, message_column, prompt, accepted, rejected, accepted_text,
+                                                  rejected_text, display_rejected)
+
+                self.__set_message(build_message)
 
             self.__queue_work("ui_", perform)
             accept_event.wait()
@@ -924,9 +1009,7 @@ class RunScriptDialog(Dialog.ActionDialog):
 
         def update_message_column() -> None:
             if not self.__is_closed:
-                self.__message_column.remove_all()
-                self.__message_column.add(self.__make_cancel_row())
-                self.__scroll_output_to_end_after_layout()
+                self.__set_message(None)
         self.document_controller.add_task("ui_" + str(id(self)), update_message_column)
         return result
 
@@ -941,6 +1024,78 @@ class RunScriptDialog(Dialog.ActionDialog):
 
     def alert(self, prompt: str, button_label: typing.Optional[str] = None) -> None:
         self.__accept_reject(prompt, button_label, None, False)
+
+
+class RunScriptDialog(Dialog.ActionDialog):
+    """A modeless dialog showing a script run, its session, with the script's output and any prompts it makes.
+
+    """
+	
+    __frame_offset = Geometry.IntPoint()
+
+    def __init__(self, document_controller: "DocumentController.DocumentController",
+                 session: RunScriptSession | None = None) -> None:
+        ui = document_controller.ui
+        super().__init__(ui, _("Scripts"), parent_window=document_controller)
+
+        self.ui = ui
+        self.document_controller = document_controller
+
+        self.__session: RunScriptSession | None = session or RunScriptSession(document_controller)
+        self.title = self.__session.title
+
+
+
+        self.content.add(self.__session.create_view())
+
+        def title_changed(title: str) -> None:
+            self.title = title
+
+        self.__title_changed_listener: Event.EventListener | None = self.__session.title_changed_event.listen(title_changed)
+        self.__session.on_request_close = self.request_close
+
+    def close(self) -> None:
+        session = self._take_session()
+        if session:
+            session.close()
+        super().close()
+		
+    def show(self, *, size: Geometry.IntSize | None = None, position: Geometry.IntPoint | None = None) -> None:
+        super().show(size=size, position=position)
+        if position is not None:
+            RunScriptDialog.__frame_offset = self._document_window.position - position
+
+    @property
+    def frame_position(self) -> Geometry.IntPoint:
+        """The position to show a window at to place it where this window is."""
+        return self._document_window.position - RunScriptDialog.__frame_offset
+
+    @property
+    def session(self) -> RunScriptSession | None:
+        """The session the dialog shows, or None once the session has moved to a tab."""
+        return self.__session
+
+    @property
+    def cancelled(self) -> bool:
+        return self.__session.cancelled if self.__session else False
+
+    def run_script(self, script_path: str) -> None:
+        if self.__session:
+            self.__session.run_script(script_path)
+
+    def _take_session(self) -> RunScriptSession | None:
+        """Return the session of the dialog, released from the dialog so that it outlives the dialog."""
+        session = self.__session
+        if session:
+            session.release_view()
+            session.on_request_close = None
+            if self.__title_changed_listener:
+                self.__title_changed_listener.close()
+                self.__title_changed_listener = None
+            self.__session = None
+        return session
+
+
 
 
 class NavigationListCanvasItemDelegate(ScriptListCanvasItemDelegate):
