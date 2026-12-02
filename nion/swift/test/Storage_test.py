@@ -4449,7 +4449,7 @@ class TestStorageClass(unittest.TestCase):
                 properties = json.loads(dataset.attrs["properties"])
                 properties["uuid"] = "not a uuid"
                 dataset.attrs["properties"] = json.dumps(properties)
-            storage_system = FileStorageSystem.make_index_project_storage_system(profile_context.projects_dir / "Project.nsproj", large_format_size=0)
+            storage_system = FileStorageSystem.make_index_project_storage_system(profile_context.projects_dir / "Project.nsproj", settings=FileStorageSystem.ProjectStorageSettings(large_format_size=0))
             with contextlib.closing(storage_system):
                 storage_system.load_properties()
                 storage_system.normalize_project_data_path()

@@ -260,8 +260,7 @@ class IndexProjectReference(ProjectReference):
     def make_storage(self, profile_context: typing.Optional[ProfileContext], project_storage_settings: FileStorageSystem.ProjectStorageSettings | None = None) -> typing.Optional[FileStorageSystem.ProjectStorageSystem]:
         project_path = self.project_path
         if project_path:
-            settings = project_storage_settings or FileStorageSystem.ProjectStorageSettings()
-            return FileStorageSystem.make_index_project_storage_system(project_path, large_format_size=settings.large_format_size)
+            return FileStorageSystem.make_index_project_storage_system(project_path, settings=project_storage_settings)
         return None
 
     def _get_last_used(self) -> datetime.datetime:
