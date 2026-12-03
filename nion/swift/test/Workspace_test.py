@@ -2060,7 +2060,7 @@ class TestWorkspaceClass(unittest.TestCase):
         self.run_split_test(test_case)
 
     def test_new_workspace_disabled_too_many_total(self):  # Total selected data items, 61, is too large, no expected change
-        item_count = DocumentController.CreateWorkspaceFromSelectionAction.MAX_PANELS + 1
+        item_count = Workspace.MAX_SPLIT_FROM_SELECTION + 1
         test_case = SplitCase(selected_data_items_indices=[x for x in range(0, item_count)], total_data_items=item_count, initial_layout_id="3x2", is_disabled=True)
         self.run_split_test(test_case)
 
