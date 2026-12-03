@@ -1993,16 +1993,14 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
         workspace_controller = self.__document_controller.workspace_controller
 
         def drag_enter(mime_data: UserInterface.MimeData) -> str:
-            display_canvas_item = self.display_canvas_item
-            if display_canvas_item and hasattr(display_canvas_item, "get_drop_regions_map"):
-                # give the display canvas item a chance to provide drop regions based on the display item being dropped
-                display_item = None
-                if mime_data.has_format(MimeTypes.DISPLAY_PANEL_MIME_TYPE):
-                    display_item, d = MimeTypes.mime_data_get_panel(mime_data, self.document_controller.document_model)
-                if not display_item:
-                    display_item = MimeTypes.mime_data_get_display_item(mime_data, self.document_controller.document_model)
-                if display_item:
-                    self.__content_canvas_item.drop_regions_map = getattr(display_canvas_item, "get_drop_regions_map")(display_item)
+            # give the display canvas item a chance to provide drop regions based on the display item being dropped
+            display_item = None
+            if mime_data.has_format(MimeTypes.DISPLAY_PANEL_MIME_TYPE):
+                display_item, d = MimeTypes.mime_data_get_panel(mime_data, self.document_controller.document_model)
+            if not display_item:
+                display_item = MimeTypes.mime_data_get_display_item(mime_data, self.document_controller.document_model)
+            if display_item:
+                self.__content_canvas_item.drop_regions_map = self.get_drop_regions_map(display_item)
             if workspace_controller:
                 return workspace_controller.handle_drag_enter(self, mime_data)
             return "ignore"
@@ -2431,6 +2429,17 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
             return "data_item"
         else:
             return "empty"
+
+    def get_drop_regions_map(self, display_item: DisplayItem.DisplayItem) -> _DropRegionsMapType:
+        """Return the drop regions which the displayed content provides for dropping the display item.
+
+        A line plot provides a "plus" region when the display item can be added to it as a layer.
+        Returns a mapping from the region name to its hit and draw rectangles, which is empty when the content provides no regions.
+        """
+        display_canvas_item = self.display_canvas_item
+        if display_canvas_item and hasattr(display_canvas_item, "get_drop_regions_map"):
+            return getattr(display_canvas_item, "get_drop_regions_map")(display_item) or dict()
+        return dict()
 
     def handle_drop_display_item(self, region: str, display_item: typing.Optional[DisplayItem.DisplayItem]) -> bool:
         if region == "plus":
