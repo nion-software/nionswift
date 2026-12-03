@@ -89,6 +89,17 @@ class ProjectNameResult:
         return not self.error_messages
 
 
+class ProjectDataMissingError(Exception):
+    """Raised by ProjectStorageSystem.check_project_data.
+
+    project_data_path is the data folder which the project expects.
+    """
+
+    def __init__(self, project_data_path: pathlib.Path) -> None:
+        super().__init__(f"Project data folder is missing: {project_data_path}")
+        self.project_data_path = project_data_path
+
+
 class ReaderInfo:
     def __init__(self,
                  properties: PersistentDictType,
@@ -748,6 +759,13 @@ class ProjectStorageSystem(PersistentStorageSystem):
     @abc.abstractmethod
     def normalize_project_data_path(self) -> None: ...
 
+    def check_project_data(self) -> None:
+        """Raise ProjectDataMissingError if the project is of this version, references data items and its data folder is missing.
+
+        Call it after normalize_project_data_path.
+        """
+        pass
+
     def rename_project(self, name: str) -> ProjectNameResult:
         """Rename the project.
 
@@ -1130,6 +1148,19 @@ class FileProjectStorageSystem(ProjectStorageSystem):
             self.__project_data_path = existing_project_data_folder_paths[0]
         else:
             self.__project_data_path = project_data_folder_paths[0] if len(project_data_folder_paths) > 0 else self.__project_data_path
+
+    def check_project_data(self) -> None:
+        # skip a project of another version, since loading reads no items from it; it is upgraded instead.
+        if self.storage_version != PROJECT_VERSION:
+            return
+        project_data_path = self.__project_data_path
+        assert project_data_path is not None
+        if project_data_path.is_dir():
+            return
+        # each display data channel references a data item, which is stored in the data folder.
+        display_items = self.get_properties().get("display_items", list())
+        if any(display_data_channel.get("data_item_reference") for display_item in display_items for display_data_channel in display_item.get("display_data_channels", list())):
+            raise ProjectDataMissingError(project_data_path)
 
     @property
     def project_path(self) -> pathlib.Path:
