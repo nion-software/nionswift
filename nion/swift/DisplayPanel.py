@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
+import enum
 import functools
 import gettext
 import math
@@ -71,6 +72,32 @@ _test_log_exceptions = True
 
 # the id the command log names as the origin of an action a person runs in a display panel, the same for every display panel.
 DISPLAY_PANEL_ORIGIN_ID = "display-panel"
+
+
+class DisplayPanelDropType(enum.Enum):
+    """How a drop changes the display panel it is dropped on."""
+    REPLACE = "replace"  # The dropped content replaces the display panel; several display items replace it with a grid.
+    INSERT = "insert"  # A new display panel is inserted at the edge given by the drop region, and the dropped content goes into it.
+    COMPOSITE = "composite"  # The dropped display item is added as a layer of the display panel's display item.
+
+
+@dataclasses.dataclass(frozen=True)
+class DisplayPanelDropPlacement:
+    """Where a drop on a display panel puts the dragged content.
+
+    drop_type: how the display panel changes.
+    region: the drop region; for INSERT it is the edge where the new display panel goes.
+    layout_shape: the columns and rows of the grid which holds the dragged content; (1, 1) for a single display item.
+    display_items: the dragged display items, in the order they fill the grid. Display items are model references.
+    file_paths: the dragged file paths, which are imported when dropped.
+    panel_contents: the contents of a dragged display panel, which moves rather than copies; None for any other drag.
+    """
+    drop_type: DisplayPanelDropType
+    region: str
+    layout_shape: tuple[int, int]
+    display_items: tuple[DisplayItem.DisplayItem, ...] = tuple()
+    file_paths: tuple[str, ...] = tuple()
+    panel_contents: typing.Mapping[str, typing.Any] | None = None  # Any since persistent dictionary values are of any type
 
 
 # coordinate systems:

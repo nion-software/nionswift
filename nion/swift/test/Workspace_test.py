@@ -1717,6 +1717,96 @@ class TestWorkspaceClass(unittest.TestCase):
             self.assertEqual("copy", content_canvas_item.drop(mime_data, 320, 200))
             self.assertEqual([display_item1, display_item2], [dp.display_item for dp in document_controller.workspace_controller.display_panels])
 
+    def test_drop_placement_for_display_items_on_middle_replaces_panel_with_grid(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item1 = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+            data_item2 = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+            document_model.append_data_item(data_item1)
+            document_model.append_data_item(data_item2)
+            display_item1 = document_model.get_display_item_for_data_item(data_item1)
+            display_item2 = document_model.get_display_item_for_data_item(data_item2)
+            display_panel = document_controller.workspace_controller.display_panels[0]
+            mime_data = TestUI.MimeData()
+            MimeTypes.mime_data_put_display_items(mime_data, [display_item1, display_item2])
+            placement = document_controller.workspace_controller.get_drop_placement(display_panel, mime_data, "middle")
+            self.assertEqual(DisplayPanel.DisplayPanelDropType.REPLACE, placement.drop_type)
+            self.assertEqual(Workspace.Workspace.get_split_for_selection(2), placement.layout_shape)
+            self.assertEqual((display_item1, display_item2), placement.display_items)
+
+    def test_drop_placement_on_edge_inserts_panel(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+            document_model.append_data_item(data_item)
+            display_panel = document_controller.workspace_controller.display_panels[0]
+            mime_data = TestUI.MimeData()
+            MimeTypes.mime_data_put_display_item(mime_data, document_model.get_display_item_for_data_item(data_item))
+            placement = document_controller.workspace_controller.get_drop_placement(display_panel, mime_data, "left")
+            self.assertEqual(DisplayPanel.DisplayPanelDropType.INSERT, placement.drop_type)
+            self.assertEqual("left", placement.region)
+
+    def test_drop_placement_for_1d_item_on_line_plot_plus_composites(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item = DataItem.DataItem(numpy.zeros((12,)))
+            data_item2 = DataItem.DataItem(numpy.ones((12,)))
+            document_model.append_data_item(data_item)
+            document_model.append_data_item(data_item2)
+            display_panel = document_controller.workspace_controller.display_panels[0]
+            display_panel.set_display_panel_display_item(document_model.get_display_item_for_data_item(data_item))
+            display_panel.display_canvas_item.layout_immediate(Geometry.IntSize(height=200, width=100))
+            mime_data = TestUI.MimeData()
+            MimeTypes.mime_data_put_display_item(mime_data, document_model.get_display_item_for_data_item(data_item2))
+            placement = document_controller.workspace_controller.get_drop_placement(display_panel, mime_data, "plus")
+            self.assertEqual(DisplayPanel.DisplayPanelDropType.COMPOSITE, placement.drop_type)
+
+    def test_drop_placement_for_image_on_line_plot_plus_does_not_composite(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item = DataItem.DataItem(numpy.zeros((12,)))
+            image_data_item = DataItem.DataItem(numpy.zeros((8, 8)))
+            document_model.append_data_item(data_item)
+            document_model.append_data_item(image_data_item)
+            display_panel = document_controller.workspace_controller.display_panels[0]
+            display_panel.set_display_panel_display_item(document_model.get_display_item_for_data_item(data_item))
+            display_panel.display_canvas_item.layout_immediate(Geometry.IntSize(height=200, width=100))
+            mime_data = TestUI.MimeData()
+            MimeTypes.mime_data_put_display_item(mime_data, document_model.get_display_item_for_data_item(image_data_item))
+            placement = document_controller.workspace_controller.get_drop_placement(display_panel, mime_data, "plus")
+            self.assertEqual(DisplayPanel.DisplayPanelDropType.REPLACE, placement.drop_type)
+
+    def test_drop_placement_for_files_on_line_plot_plus_does_not_composite_or_import(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item = DataItem.DataItem(numpy.zeros((12,)))
+            document_model.append_data_item(data_item)
+            display_panel = document_controller.workspace_controller.display_panels[0]
+            display_panel.set_display_panel_display_item(document_model.get_display_item_for_data_item(data_item))
+            display_panel.display_canvas_item.layout_immediate(Geometry.IntSize(height=200, width=100))
+            mime_data = TestUI.MimeData({"text/uri-list": "image.png"})
+            placement = document_controller.workspace_controller.get_drop_placement(display_panel, mime_data, "plus")
+            self.assertEqual(DisplayPanel.DisplayPanelDropType.REPLACE, placement.drop_type)
+            self.assertEqual(1, len(placement.file_paths))
+            self.assertEqual(1, len(document_model.data_items))
+
+    def test_drop_placement_for_deleted_display_item_is_none(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+            document_model.append_data_item(data_item)
+            display_panel = document_controller.workspace_controller.display_panels[0]
+            mime_data = TestUI.MimeData()
+            MimeTypes.mime_data_put_display_item(mime_data, document_model.get_display_item_for_data_item(data_item))
+            document_model.remove_data_item(data_item)
+            self.assertIsNone(document_controller.workspace_controller.get_drop_placement(display_panel, mime_data, "middle"))
+
     def test_switch_from_layout_with_controller_with_footer_works(self):
         DisplayPanel.DisplayPanelManager().register_display_panel_controller_factory("test", TestWorkspaceClass.DisplayPanelControllerFactory())
         try:
