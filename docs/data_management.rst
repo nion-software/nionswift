@@ -128,6 +128,8 @@ Also take care not to modify multiple copies of the project.
 
 To restore a project, you can copy the index file and data folder to your local machine and then use :menuselection:`File --> Open Project...` to open the restored project.
 
+To copy a project under a new name, name the copied data folder with the base name of the copied index file followed by ' Data', e.g. 'Sample Copy.nsproj' and 'Sample Copy Data'. A file manager names the copies differently, e.g. 'Sample - Copy.nsproj' and 'Sample Data - Copy', and the copy then doesn't find its own data folder. Nion Swift reports the missing data folder when you open the copy, unless the original data folder is still beside the copy. In that case the copy opens the data of the original project, and changes to the data in the copy also change the original project. Removing a data item in the copy also removes it from the original project.
+
 .. _Recovery:
 
 Recovery
