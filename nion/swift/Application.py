@@ -691,6 +691,11 @@ class Application(UIApplication.BaseApplication):
             self._exit_prevent_close_state()
             raise
 
+    def __show_project_data_missing_dialog(self, error: FileStorageSystem.ProjectDataMissingError) -> None:
+        # show the missing data folder, so that the user can restore it, and then let the user choose a project.
+        message = _("Unable to open the project, since this data folder is missing:")
+        self.__show_project_error_dialog(_("Error Opening Project"), f"{message}\n{error.project_data_path}", completion_fn=self.show_choose_project_dialog)
+
     def __open_default_project(self, profile_dir: typing.Optional[pathlib.Path], is_created: bool) -> bool:
         # if the default project is known, open it.
         # if it fails, ask the user to select another project.
@@ -713,6 +718,9 @@ class Application(UIApplication.BaseApplication):
         if project_reference and project_reference.is_valid:
             try:
                 document_controller = self.open_project_window(project_reference, update_last_project_reference)
+            except FileStorageSystem.ProjectDataMissingError as e:
+                self.__show_project_data_missing_dialog(e)
+                return True
             except Exception:
                 import traceback
                 traceback.print_exc()
@@ -1024,6 +1032,8 @@ class Application(UIApplication.BaseApplication):
                 window.request_close()
         try:
             self.open_project_window(project_reference)
+        except FileStorageSystem.ProjectDataMissingError as e:
+            self.__show_project_data_missing_dialog(e)
         except Exception:
             self.__show_project_error_dialog(_("Error Opening Project"), _("Unable to open project."), completion_fn=self.show_choose_project_dialog)
 
