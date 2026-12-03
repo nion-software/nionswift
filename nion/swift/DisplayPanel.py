@@ -178,7 +178,8 @@ class DisplayPanelOverlayCanvasItemComposer(CanvasItem.BaseComposer):
                  selected_style: str,
                  line_dash: typing.Optional[int],
                  selection_number: typing.Optional[int],
-                 get_font_metrics_fn: typing.Callable[[str, str], UISettings.FontMetrics]) -> None:
+                 get_font_metrics_fn: typing.Callable[[str, str], UISettings.FontMetrics],
+                 drop_placement: DisplayPanelDropPlacement | None) -> None:
         super().__init__(canvas_item, layout_sizing, cache)
         self.__drop_regions_map = drop_regions_map
         self.__drop_region = drop_region
@@ -189,6 +190,7 @@ class DisplayPanelOverlayCanvasItemComposer(CanvasItem.BaseComposer):
         self.__line_dash = line_dash
         self.__selection_number = selection_number
         self.__get_font_metrics_fn = get_font_metrics_fn
+        self.__drop_placement = drop_placement
 
     def _repaint(self, drawing_context: DrawingContext.DrawingContext, canvas_bounds: Geometry.IntRect, composer_cache: CanvasItem.ComposerCache) -> None:
         drop_regions_map = self.__drop_regions_map
@@ -200,6 +202,7 @@ class DisplayPanelOverlayCanvasItemComposer(CanvasItem.BaseComposer):
         line_dash = self.__line_dash
         selection_number = self.__selection_number
         get_font_metrics_fn = self.__get_font_metrics_fn
+        drop_placement = self.__drop_placement
 
         with drawing_context.saver():
             drawing_context.translate(canvas_bounds.left, canvas_bounds.top)
@@ -219,6 +222,24 @@ class DisplayPanelOverlayCanvasItemComposer(CanvasItem.BaseComposer):
                     if drop_region in drop_regions_map:
                         drop_region_hit_rect, drop_region_draw_rect = drop_regions_map[drop_region]
                         drawing_context.rect(drop_region_draw_rect.left, drop_region_draw_rect.top, drop_region_draw_rect.width, drop_region_draw_rect.height)
+                    elif drop_placement and drop_placement.layout_shape != (1, 1):
+                        # Preview the grid which the drop fills. At an edge, the grid fills the half of the panel which the new display panel takes.
+                        grid_left, grid_top, grid_width, grid_height = 0, 0, canvas_bounds.width, canvas_bounds.height
+                        if drop_region in ("left", "right"):
+                            grid_width = canvas_bounds.width // 2
+                            grid_left = canvas_bounds.width - grid_width if drop_region == "right" else 0
+                        elif drop_region in ("top", "bottom"):
+                            grid_height = canvas_bounds.height // 2
+                            grid_top = canvas_bounds.height - grid_height if drop_region == "bottom" else 0
+                        # Each panel of the grid is separated from its neighbors and the edges by a gap.
+                        gap = 4
+                        columns, rows = drop_placement.layout_shape
+                        panel_width = (grid_width - gap * (columns + 1)) / columns
+                        panel_height = (grid_height - gap * (rows + 1)) / rows
+                        if panel_width > 0 and panel_height > 0:
+                            for column in range(columns):
+                                for row in range(rows):
+                                    drawing_context.rect(grid_left + gap + column * (gap + panel_width), grid_top + gap + row * (gap + panel_height), panel_width, panel_height)
                     elif drop_region == "left":
                         drawing_context.rect(0, 0, int(canvas_bounds.width * 0.10), canvas_bounds.height)
                     elif drop_region == "right":
@@ -274,6 +295,7 @@ class DisplayPanelOverlayCanvasItem(CanvasItem.AbstractCanvasItem):
         self.__line_dash: typing.Optional[int] = None
         self.__selection_number: typing.Optional[int] = None
         self.__get_font_metrics_fn = get_font_metrics_fn
+        self.__drop_placement: DisplayPanelDropPlacement | None = None
 
     @property
     def drop_regions_map(self) -> _DropRegionsMapType:
@@ -356,13 +378,23 @@ class DisplayPanelOverlayCanvasItem(CanvasItem.AbstractCanvasItem):
             self.__selection_number = value
             self.update()
 
+    @property
+    def drop_placement(self) -> DisplayPanelDropPlacement | None:
+        return self.__drop_placement
+
+    @drop_placement.setter
+    def drop_placement(self, value: DisplayPanelDropPlacement | None) -> None:
+        if self.__drop_placement != value:
+            self.__drop_placement = value
+            self.update()
+
     def _get_composer(self, composer_cache: CanvasItem.ComposerCache) -> typing.Optional[CanvasItem.BaseComposer]:
         return DisplayPanelOverlayCanvasItemComposer(self, self.layout_sizing, composer_cache,
                                                      self.__drop_regions_map, self.__drop_region,
                                                      self.__is_focused, self.__is_selected,
                                                      self.__focused_style, self.__selected_style,
                                                      self.__line_dash, self.__selection_number,
-                                                     self.__get_font_metrics_fn)
+                                                     self.__get_font_metrics_fn, self.__drop_placement)
 
 
 class DisplayPanelOverlayCanvasItemComposition(CanvasItem.CanvasItemComposition):
@@ -378,6 +410,7 @@ class DisplayPanelOverlayCanvasItemComposition(CanvasItem.CanvasItemComposition)
             on_drag_leave()
             on_drag_move(mime_data, x, y)
             on_drop(mime_data, drop_region, x, y)
+            on_get_drop_placement(mime_data, drop_region)
             on_key_pressed(key)
             on_key_released(key)
             on_get_delete_action()
@@ -399,6 +432,7 @@ class DisplayPanelOverlayCanvasItemComposition(CanvasItem.CanvasItemComposition)
         self.on_adjust_secondary_focus: typing.Optional[typing.Callable[[UserInterface.KeyboardModifiers], None]] = None
         self.on_select_all: typing.Optional[typing.Callable[[], bool]] = None
         self.on_get_delete_action: typing.Callable[[], Window.BoundAction | None] | None = None  # a direct callback, since only the display panel answers and the caller needs the returned action
+        self.on_get_drop_placement: typing.Callable[[UserInterface.MimeData, str], DisplayPanelDropPlacement | None] | None = None  # a direct callback, since only the display panel answers and the caller needs the returned placement
         self.add_canvas_item(self.__display_panel_overlay_canvas_item)
 
     def close(self) -> None:
@@ -413,6 +447,7 @@ class DisplayPanelOverlayCanvasItemComposition(CanvasItem.CanvasItemComposition)
         self.on_adjust_secondary_focus = None
         self.on_select_all = None
         self.on_get_delete_action = None
+        self.on_get_drop_placement = None
         super().close()
 
     @property
@@ -471,11 +506,23 @@ class DisplayPanelOverlayCanvasItemComposition(CanvasItem.CanvasItemComposition)
     def drop_regions_map(self, value: _DropRegionsMapType) -> None:
         self.__display_panel_overlay_canvas_item.drop_regions_map = value
 
-    def __set_drop_region(self, drop_region: str) -> None:
-        self.__display_panel_overlay_canvas_item.drop_region = drop_region
+    def __set_drop_region(self, drop_region: str, mime_data: UserInterface.MimeData | None = None) -> None:
+        display_panel_overlay_canvas_item = self.__display_panel_overlay_canvas_item
+        if drop_region != display_panel_overlay_canvas_item.drop_region:
+            # The placement depends on the drop region, so it is found only when the drop region changes.
+            drop_placement = None
+            if mime_data and drop_region != "none" and callable(self.on_get_drop_placement):
+                drop_placement = self.on_get_drop_placement(mime_data, drop_region)
+            display_panel_overlay_canvas_item.drop_placement = drop_placement
+            display_panel_overlay_canvas_item.drop_region = drop_region
 
     def _set_drop_region(self, drop_region: str) -> None:
         self.__set_drop_region(drop_region)
+
+    @property
+    def drop_placement(self) -> DisplayPanelDropPlacement | None:
+        """Return where a drop at the current drop region would put the dragged content, or None when no drag is over the panel."""
+        return self.__display_panel_overlay_canvas_item.drop_placement
 
     def mouse_clicked(self, x: int, y: int, modifiers: UserInterface.KeyboardModifiers) -> bool:
         if super().mouse_clicked(x, y, modifiers):
@@ -519,18 +566,18 @@ class DisplayPanelOverlayCanvasItemComposition(CanvasItem.CanvasItemComposition)
                     p = Geometry.IntPoint(y=y, x=x)
                     for drop_region, (drop_region_hit_rect, drop_region_draw_rect) in self.__display_panel_overlay_canvas_item.drop_regions_map.items():
                         if drop_region_hit_rect.contains_point(p):
-                            self.__set_drop_region(drop_region)
+                            self.__set_drop_region(drop_region, mime_data)
                             return result
                     if x < int(canvas_size.width * 0.10):
-                        self.__set_drop_region("left")
+                        self.__set_drop_region("left", mime_data)
                     elif x > int(canvas_size.width * 0.90):
-                        self.__set_drop_region("right")
+                        self.__set_drop_region("right", mime_data)
                     elif y < int(canvas_size.height * 0.10):
-                        self.__set_drop_region("top")
+                        self.__set_drop_region("top", mime_data)
                     elif y > int(canvas_size.height * 0.90):
-                        self.__set_drop_region("bottom")
+                        self.__set_drop_region("bottom", mime_data)
                     else:
-                        self.__set_drop_region("middle")
+                        self.__set_drop_region("middle", mime_data)
                     return result
         self.__set_drop_region("none")
         return "ignore"
@@ -2052,6 +2099,11 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
                 return workspace_controller.handle_drop(self, mime_data, region, x, y)
             return "ignore"
 
+        def get_drop_placement(mime_data: UserInterface.MimeData, region: str) -> DisplayPanelDropPlacement | None:
+            if workspace_controller:
+                return workspace_controller.get_drop_placement(self, mime_data, region)
+            return None
+
         def adjust_secondary_focus(modifiers: UserInterface.KeyboardModifiers) -> None:
             display_canvas_item = self.display_canvas_item
             if display_canvas_item and display_canvas_item.bypass_multi_select:
@@ -2068,6 +2120,7 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
         self.__content_canvas_item.on_drag_move = drag_move
         self.__content_canvas_item.on_wants_drag_event = wants_drag_event
         self.__content_canvas_item.on_drop = drop
+        self.__content_canvas_item.on_get_drop_placement = get_drop_placement
         self.__content_canvas_item.on_key_pressed = self._handle_key_pressed
         self.__content_canvas_item.on_key_released = self._handle_key_released
         self.__content_canvas_item.on_mouse_clicked_event = self.__handle_mouse_clicked

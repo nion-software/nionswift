@@ -1717,6 +1717,31 @@ class TestWorkspaceClass(unittest.TestCase):
             self.assertEqual("copy", content_canvas_item.drop(mime_data, 320, 200))
             self.assertEqual([display_item1, display_item2], [dp.display_item for dp in document_controller.workspace_controller.display_panels])
 
+    def test_drag_multiple_display_items_over_panel_previews_placement_for_drop_region(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item1 = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+            data_item2 = DataItem.DataItem(numpy.zeros((8, 8), numpy.double))
+            document_model.append_data_item(data_item1)
+            document_model.append_data_item(data_item2)
+            display_item1 = document_model.get_display_item_for_data_item(data_item1)
+            display_item2 = document_model.get_display_item_for_data_item(data_item2)
+            root_canvas_item = document_controller.workspace_controller.image_row.children[0]._root_canvas_item()
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=640, height=480))
+            content_canvas_item = document_controller.workspace_controller.display_panels[0].content_canvas_item
+            mime_data = TestUI.MimeData()
+            MimeTypes.mime_data_put_display_items(mime_data, [display_item1, display_item2])
+            content_canvas_item.drag_enter(mime_data)
+            content_canvas_item.drag_move(mime_data, 320, 200)
+            self.assertEqual(DisplayPanel.DisplayPanelDropType.REPLACE, content_canvas_item.drop_placement.drop_type)
+            self.assertEqual(Workspace.Workspace.get_split_for_selection(2), content_canvas_item.drop_placement.layout_shape)
+            content_canvas_item.drag_move(mime_data, 630, 200)
+            self.assertEqual(DisplayPanel.DisplayPanelDropType.INSERT, content_canvas_item.drop_placement.drop_type)
+            self.assertEqual("right", content_canvas_item.drop_placement.region)
+            content_canvas_item.drag_leave()
+            self.assertIsNone(content_canvas_item.drop_placement)
+
     def test_drop_placement_for_display_items_on_middle_replaces_panel_with_grid(self):
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()
