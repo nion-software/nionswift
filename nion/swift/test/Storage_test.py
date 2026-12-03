@@ -5701,6 +5701,53 @@ class TestStorageClass(unittest.TestCase):
             self.assertEqual(1, len(document_model.data_items))
             self.assertIn("P2", document_model.data_items[0]._test_get_file_path())
 
+    def test_project_without_its_data_folder_does_not_load(self) -> None:
+        # give the copy and its data folder the names a file manager gives copies, without the original data folder.
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(project_name="P", project_data_name="P Data", auto_close=False)
+            profile = typing.cast(Profile.Profile, document_model._profile_for_test)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((16, 16), numpy.uint32)))
+            projects_dir = profile_context.projects_dir
+            copy_project_path = projects_dir / "P - Copy.nsproj"
+            shutil.copy(projects_dir / "P.nsproj", copy_project_path)
+            shutil.move(projects_dir / "P Data", projects_dir / "P Data - Copy")
+            project_reference = profile.open_project(copy_project_path)
+            with self.assertRaises(FileStorageSystem.ProjectDataMissingError) as context:
+                profile.read_project(project_reference)
+            self.assertEqual(projects_dir / "P - Copy Data", context.exception.project_data_path)
+            self.assertIsNone(project_reference.document_model)
+
+    def test_project_loads_after_its_data_folder_is_restored(self) -> None:
+        # a project which failed to load for lack of its data folder loads once the user renames the folder.
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(project_name="P", project_data_name="P Data", auto_close=False)
+            profile = typing.cast(Profile.Profile, document_model._profile_for_test)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((16, 16), numpy.uint32)))
+            projects_dir = profile_context.projects_dir
+            copy_project_path = projects_dir / "P - Copy.nsproj"
+            shutil.copy(projects_dir / "P.nsproj", copy_project_path)
+            shutil.move(projects_dir / "P Data", projects_dir / "P Data - Copy")
+            project_reference = profile.open_project(copy_project_path)
+            with self.assertRaises(FileStorageSystem.ProjectDataMissingError):
+                profile.read_project(project_reference)
+            (projects_dir / "P Data - Copy").rename(projects_dir / "P - Copy Data")
+            profile.read_project(project_reference)
+            self.assertEqual(1, len(project_reference.document_model.data_items))
+
+    def test_legacy_library_loads_as_needing_upgrade(self) -> None:
+        # a script loads a library of an earlier release, whose data folder has another name and whose display items reference data items.
+        with create_temp_profile_context() as profile_context:
+            profile = profile_context.create_profile()
+            display_data_channel = {"type": "display_data_channel", "uuid": str(uuid.uuid4()), "data_item_reference": str(uuid.uuid4())}
+            display_item = {"type": "display_item", "uuid": str(uuid.uuid4()), "display_data_channels": [display_data_channel]}
+            library_properties = {"uuid": str(uuid.uuid4()), "version": FileStorageSystem.PROJECT_VERSION_0_14, "display_items": [display_item]}
+            (profile_context.projects_dir / "Nion Swift Library 13.nslib").write_text(json.dumps(library_properties), "utf-8")
+            (profile_context.projects_dir / "Nion Swift Data 13").mkdir()
+            project_reference = profile.add_project_folder(profile_context.projects_dir)
+            self.assertEqual("needs_upgrade", project_reference.project_state)
+
     def test_reloading_orphaned_computations_removes_them(self):
         with create_memory_profile_context() as profile_context:
             document_model = profile_context.create_document_model(auto_close=False)

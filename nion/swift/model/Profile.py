@@ -161,6 +161,9 @@ class ProjectReference(Persistence.PersistentObject):
 
         The profile context is used during testing. The project storage settings, if any, are given to the project's
         storage.
+
+        Raises FileStorageSystem.ProjectDataMissingError, as ProjectStorageSystem.check_project_data describes, without
+        loading the project.
         """
         if not self.project:  # the project from the document model
             project: typing.Optional[Project.Project] = None
@@ -170,6 +173,11 @@ class ProjectReference(Persistence.PersistentObject):
             if project_storage_system:
                 project_storage_system.load_properties()
                 project_storage_system.normalize_project_data_path()
+                try:
+                    project_storage_system.check_project_data()
+                except FileStorageSystem.ProjectDataMissingError:
+                    project_storage_system.close()
+                    raise
                 if not cache_factory:
                     assert cache_dir_path
 
