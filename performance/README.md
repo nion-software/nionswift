@@ -89,13 +89,15 @@ stops with a message when it is given an option which an earlier nionswift lacks
 
 ## Diagnostics
 
-A diagnostic in `diagnostics/` measures a running Nion Swift during real work, such as live acquisition, rather than a
-fixed workload, so its results depend on the instrument and its settings. It prints a detailed report and no table rows.
+A diagnostic in `diagnostics/` measures a running Nion Swift during real work, such as live acquisition, or reads the
+logs which real work leaves, rather than a fixed workload, so its results depend on the instrument, its settings and its
+users. It prints a detailed report and no table rows.
 
 | Diagnostic | Measures |
 |---|---|
 | `diagnostics/histogram_jitter.py` | How often and for how long a background histogram loop stalls, and which threads run during the stalls |
 | `diagnostics/hang_watchdog.py` | Every thread's stack, written to a file, whenever the main thread stops for longer than a timeout |
+| `diagnostics/rank_commands.py` | The commands in the command logs, most used first: actions and where they were invoked, how long they ran, changes made outside an action, and how long each panel was open |
 
 The docstring at the top of the diagnostic says how to run it from the Nion Swift console. Its report starts with the
 same lines which identify a script's report: the name and revision, the date, the machine and the software.
