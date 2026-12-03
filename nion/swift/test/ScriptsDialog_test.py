@@ -8,6 +8,7 @@ import time
 import types
 import typing
 import unittest
+import unittest.mock
 
 # third party libraries
 import numpy
@@ -21,6 +22,8 @@ from nion.swift.model import Profile
 from nion.swift.test import TestContext
 from nion.ui import CanvasItem
 from nion.ui import Declarative
+from nion.ui import ListCanvasItem
+from nion.ui import TestUI
 from nion.ui import UserInterface
 from nion.utils import Converter
 from nion.utils import Geometry
@@ -119,10 +122,10 @@ class TestScriptsDialogClass(unittest.TestCase):
             document_controller = test_context.create_document_controller()
             script_path = pathlib.Path(directory_str) / "print_script.py"
             script_path.write_text("print(\"x\", end=\"\")\nprint(\"y\")\nprint()\nprint(\"z\")\n")
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             try:
                 output_widget = typing.cast(UserInterface.TextEditWidget, dialog.content.find_widget_by_id("output"))
-                dialog.run_script(str(script_path))
+                dialog.run_script()
                 expected_text = "xy\n\nz"
                 start_time = time.time()
                 while output_widget.text != expected_text and time.time() - start_time < 10.0:
@@ -137,10 +140,10 @@ class TestScriptsDialogClass(unittest.TestCase):
             document_controller = test_context.create_document_controller()
             script_path = pathlib.Path(directory_str) / "stdout_script.py"
             script_path.write_text("import sys\nsys.stdout.write(\"x\")\nsys.stdout.write(\"y\\n\")\nsys.stdout.write(\"z\\n\")\n")
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             try:
                 output_widget = typing.cast(UserInterface.TextEditWidget, dialog.content.find_widget_by_id("output"))
-                dialog.run_script(str(script_path))
+                dialog.run_script()
                 expected_text = "xy\nz"
                 start_time = time.time()
                 while output_widget.text != expected_text and time.time() - start_time < 10.0:
@@ -170,11 +173,11 @@ class TestScriptsDialogClass(unittest.TestCase):
                 while not started_path.exists() and time.time() - start_time < 10.0:
                     time.sleep(0.01)
 
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             console = ConsoleDialog.ConsoleWidgetStateController({"dialog": dialog, "wait_until_script_started": wait_until_script_started})
             try:
                 output_widget = typing.cast(UserInterface.TextEditWidget, dialog.content.find_widget_by_id("output"))
-                console.interpret_command(f"dialog.run_script({str(script_path)!r}); wait_until_script_started()")
+                console.interpret_command(f"dialog.run_script(); wait_until_script_started()")
                 continue_path.touch()
                 start_time = time.time()
                 while output_widget.text != "x" and time.time() - start_time < 10.0:
@@ -208,11 +211,11 @@ class TestScriptsDialogClass(unittest.TestCase):
                     time.sleep(0.01)
 
             stdout, stderr = sys.stdout, sys.stderr
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             console = ConsoleDialog.ConsoleWidgetStateController({"dialog": dialog, "wait_until_script_started": wait_until_script_started})
             try:
                 output_widget = typing.cast(UserInterface.TextEditWidget, dialog.content.find_widget_by_id("output"))
-                console.interpret_command(f"dialog.run_script({str(script_path)!r}); wait_until_script_started()")
+                console.interpret_command(f"dialog.run_script(); wait_until_script_started()")
                 continue_path.touch()
                 start_time = time.time()
                 while output_widget.text != "x" and time.time() - start_time < 10.0:
@@ -232,10 +235,10 @@ class TestScriptsDialogClass(unittest.TestCase):
                                    "thread = threading.Thread(target=contextvars.copy_context().run, args=(sys.stdout.write, \"x\\n\"))\n"
                                    "thread.start()\n"
                                    "thread.join()\n")
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             try:
                 output_widget = typing.cast(UserInterface.TextEditWidget, dialog.content.find_widget_by_id("output"))
-                dialog.run_script(str(script_path))
+                dialog.run_script()
                 start_time = time.time()
                 while output_widget.text != "x" and time.time() - start_time < 10.0:
                     document_controller.periodic()
@@ -261,10 +264,10 @@ class TestScriptsDialogClass(unittest.TestCase):
                                    f"start_time = time.time()\n"
                                    f"while not pathlib.Path({str(continue_path)!r}).exists() and time.time() - start_time < 10.0:\n"
                                    f"    time.sleep(0.01)\n")
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             try:
                 output_widget = typing.cast(UserInterface.TextEditWidget, dialog.content.find_widget_by_id("output"))
-                dialog.run_script(str(script_path))
+                dialog.run_script()
                 start_time = time.time()
                 while not started_path.exists() and time.time() - start_time < 10.0:
                     time.sleep(0.01)
@@ -297,10 +300,10 @@ class TestScriptsDialogClass(unittest.TestCase):
             script_path = directory / "outer_script.py"
             script_path.write_text(f"def script_main(api_broker):\n"
                                    f"    api_broker.get_api(\"~1.0\").run_script(file_path={str(inner_script_path)!r})\n")
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             try:
                 output_widget = typing.cast(UserInterface.TextEditWidget, dialog.content.find_widget_by_id("output"))
-                dialog.run_script(str(script_path))
+                dialog.run_script()
                 start_time = time.time()
                 while output_widget.text != "written by the inner script" and time.time() - start_time < 10.0:
                     document_controller.periodic()
@@ -335,10 +338,10 @@ class TestScriptsDialogClass(unittest.TestCase):
                     widgets.extend(widget._contained_widgets)
                 return False
 
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             try:
                 output_widget = typing.cast(UserInterface.TextEditWidget, dialog.content.find_widget_by_id("output"))
-                dialog.run_script(str(script_path))
+                dialog.run_script()
                 start_time = time.time()
                 while not is_finished() and time.time() - start_time < 10.0:
                     document_controller.periodic()
@@ -385,10 +388,10 @@ class TestScriptsDialogClass(unittest.TestCase):
                     widgets.extend(widget._contained_widgets)
                 return None
 
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             try:
                 output_widget = typing.cast(UserInterface.TextEditWidget, dialog.content.find_widget_by_id("output"))
-                dialog.run_script(str(script_path))
+                dialog.run_script()
                 start_time = time.time()
                 while not (run_again_button := find_run_again_button()) and time.time() - start_time < 10.0:
                     document_controller.periodic()
@@ -439,9 +442,9 @@ class TestScriptsDialogClass(unittest.TestCase):
                     widgets.extend(widget._contained_widgets)
                 return False
 
-            dialog = ScriptsDialog.RunScriptDialog(document_controller)
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
             try:
-                dialog.run_script(str(script_path))
+                dialog.run_script()
                 start_time = time.time()
                 while not is_finished() and time.time() - start_time < 10.0:
                     document_controller.periodic()
@@ -484,9 +487,9 @@ class TestScriptsDialogClass(unittest.TestCase):
             try:
                 script_path = pathlib.Path(directory_str) / "input_after_close.py"
                 script_path.write_text(script)
-                dialog = ScriptsDialog.RunScriptDialog(document_controller)
+                dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
                 try:
-                    dialog.run_script(str(script_path))
+                    dialog.run_script()
                 finally:
                     dialog.close()
                 support.dialog_closed.set()
@@ -528,9 +531,9 @@ class TestScriptsDialogClass(unittest.TestCase):
             try:
                 script_path = pathlib.Path(directory_str) / "print_after_close.py"
                 script_path.write_text(script)
-                dialog = ScriptsDialog.RunScriptDialog(document_controller)
+                dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
                 try:
-                    dialog.run_script(str(script_path))
+                    dialog.run_script()
                 finally:
                     dialog.close()
                 support.dialog_closed.set()
@@ -582,9 +585,9 @@ class TestScriptsDialogClass(unittest.TestCase):
                 document_controller = app.create_document_controller(document_model, "library")
                 script_path = pathlib.Path(directory_str) / "api_calls.py"
                 script_path.write_text(script)
-                dialog = ScriptsDialog.RunScriptDialog(document_controller)
+                dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
                 try:
-                    dialog.run_script(str(script_path))
+                    dialog.run_script()
                     start_time = time.time()
                     while not support.making_calls.is_set() and time.time() - start_time < 10.0:
                         document_controller.periodic()
@@ -638,9 +641,9 @@ class TestScriptsDialogClass(unittest.TestCase):
                 document_controller = app.create_document_controller(document_model, "library")
                 script_path = pathlib.Path(directory_str) / "api_call_after_close.py"
                 script_path.write_text(script)
-                dialog = ScriptsDialog.RunScriptDialog(document_controller)
+                dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path)))
                 try:
-                    dialog.run_script(str(script_path))
+                    dialog.run_script()
                     dialog.close()
                     support.dialog_closed.set()
                     start_time = time.time()
@@ -659,6 +662,172 @@ class TestScriptsDialogClass(unittest.TestCase):
             finally:
                 app._set_profile_for_test(None)
                 del sys.modules[support.__name__]
+
+    def test_tabify_moves_run_script_dialogs_into_tabs_and_break_moves_them_back(self):
+        with TestContext.create_memory_context() as test_context, tempfile.TemporaryDirectory() as directory_str:
+            document_controller = test_context.create_document_controller()
+            directory = pathlib.Path(directory_str)
+            script_paths = [directory / "first.py", directory / "second.py", directory / "third.py"]
+            for script_path in script_paths:
+                script_path.write_text(f"print({script_path.stem!r})\n")
+
+            def find_widgets(root: UserInterface.Widget, predicate: typing.Callable[[UserInterface.Widget], bool]) -> list[UserInterface.Widget]:
+                found: list[UserInterface.Widget] = list()
+                widgets = [root]
+                while widgets:
+                    widget = widgets.pop(0)
+                    if predicate(widget):
+                        found.append(widget)
+                    widgets.extend(widget._contained_widgets)
+                return found
+
+            def output_texts(root: UserInterface.Widget) -> list[str]:
+                return [typing.cast(UserInterface.TextEditWidget, widget).text or str() for widget in find_widgets(root, lambda widget: widget.widget_id == "output")]
+
+            def finished_count(root: UserInterface.Widget) -> int:
+                return len(find_widgets(root, lambda widget: isinstance(widget, UserInterface.LabelWidget) and widget.text == "Finished"))
+
+            def find_close_buttons(root: UserInterface.Widget) -> list[UserInterface.PushButtonWidget]:
+                return typing.cast(list[UserInterface.PushButtonWidget], find_widgets(root, lambda widget: isinstance(widget, UserInterface.PushButtonWidget) and widget.text == "Close"))
+
+            def wait_until(condition: typing.Callable[[], bool]) -> None:
+                start_time = time.time()
+                while not condition() and time.time() - start_time < 10.0:
+                    document_controller.periodic()
+                    time.sleep(0.01)
+                document_controller.periodic()
+
+            dialogs = [ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, str(script_path))) for script_path in script_paths]
+            run_dialogs: list[ScriptsDialog.RunScriptDialog] = list()
+            tabs_window: ScriptsDialog.RunScriptTabsWindow | None = None
+            try:
+                for dialog in dialogs:
+                    dialog.run_script()
+                sessions = [dialog.session for dialog in dialogs]
+                wait_until(lambda: all(finished_count(dialog.content) == 1 for dialog in dialogs))
+                # the sessions, with their output and prompts, move into tabs as the dialogs close.
+                tabs_window = ScriptsDialog.tabify_run_script_dialogs(document_controller)
+                self.assertEqual(sessions, list(tabs_window.sessions))
+                self.assertEqual([None, None, None], [dialog.session for dialog in dialogs])
+                self.assertNotIn(dialogs[0], document_controller._dialogs)
+                self.assertEqual(["first", "second", "third"], output_texts(tabs_window.content))
+                self.assertEqual(3, finished_count(tabs_window.content))
+                # closing a session with the Close of its Finished prompt removes its tab.
+                tab_widget = find_widgets(tabs_window.content, lambda widget: isinstance(widget, UserInterface.TabWidget))[0]
+                close_button = find_close_buttons(tab_widget)[0]
+                assert close_button.on_clicked
+                close_button.on_clicked()
+                wait_until(lambda: len(output_texts(typing.cast(ScriptsDialog.RunScriptTabsWindow, tabs_window).content)) == 2)
+                self.assertEqual(sessions[1:], list(tabs_window.sessions))
+                self.assertTrue(typing.cast(ScriptsDialog.RunScriptUISession, sessions[0]).is_closed)
+                self.assertEqual(["second", "third"], output_texts(tabs_window.content))
+                # breaking moves each session into a dialog of its own and closes the tabs window.
+                run_dialogs = tabs_window.break_tabs()
+                self.assertEqual(sessions[1:], [run_dialog.session for run_dialog in run_dialogs])
+                self.assertEqual(["second", "third"], [run_dialog.title for run_dialog in run_dialogs])
+                self.assertEqual([["second"], ["third"]], [output_texts(run_dialog.content) for run_dialog in run_dialogs])
+                self.assertEqual([1, 1], [finished_count(run_dialog.content) for run_dialog in run_dialogs])
+                self.assertNotIn(tabs_window, document_controller._dialogs)
+                tabs_window = None
+            finally:
+                for run_dialog in run_dialogs:
+                    run_dialog.request_close()
+                if tabs_window:
+                    tabs_window.request_close()
+                for dialog in dialogs:
+                    if dialog.session:
+                        dialog.request_close()
+
+    def test_tabify_and_break_keep_the_window_in_place(self):
+        # a window reads its position as the top left of its content, which is below the top left of its frame where it
+        # is shown, by the height of its title bar.
+        frame_offset = Geometry.IntPoint(x=1, y=30)
+        frame_positions: dict[UserInterface.Window, Geometry.IntPoint] = dict()
+
+        def show(window: UserInterface.Window, size: Geometry.IntSize | None = None, position: Geometry.IntPoint | None = None) -> None:
+            if position is not None:
+                frame_positions[window] = position
+
+        def position(window: UserInterface.Window) -> Geometry.IntPoint:
+            return frame_positions.get(window, Geometry.IntPoint()) + frame_offset
+
+        with TestContext.create_memory_context() as test_context, \
+                unittest.mock.patch.object(TestUI.DocumentWindow, "show", show), \
+                unittest.mock.patch.object(TestUI.DocumentWindow, "position", property(position)):
+            document_controller = test_context.create_document_controller()
+            dialog = ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, "script.py"))
+            dialog.show(position=Geometry.IntPoint(x=200, y=100))
+            run_dialogs = [dialog]
+            for _ in range(3):
+                tabs_window = ScriptsDialog.tabify_run_script_dialogs(document_controller, run_dialogs[0].frame_position)
+                self.assertEqual(Geometry.IntPoint(x=200, y=100), frame_positions[tabs_window._document_window])
+                run_dialogs = tabs_window.break_tabs()
+                self.assertEqual(Geometry.IntPoint(x=200, y=100), frame_positions[run_dialogs[0]._document_window])
+            for run_dialog in run_dialogs:
+                run_dialog.request_close()
+
+    def test_close_button_of_the_tabs_window_closes_only_the_script_of_the_current_tab(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            dialogs = [ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, f"script{index}.py")) for index in range(3)]
+            sessions = [dialog.session for dialog in dialogs]
+            tabs_window = ScriptsDialog.tabify_run_script_dialogs(document_controller)
+            try:
+                def find_widget(predicate: typing.Callable[[UserInterface.Widget], bool]) -> UserInterface.Widget:
+                    widgets: list[UserInterface.Widget] = [tabs_window.content]
+                    while widgets:
+                        widget = widgets.pop(0)
+                        if predicate(widget):
+                            return widget
+                        widgets.extend(widget._contained_widgets)
+                    raise AssertionError("no widget")
+
+                def find_tab_widget() -> UserInterface.TabWidget:
+                    return typing.cast(UserInterface.TabWidget, find_widget(lambda widget: isinstance(widget, UserInterface.TabWidget)))
+
+                close_button = typing.cast(UserInterface.PushButtonWidget, find_widget(lambda widget: isinstance(widget, UserInterface.PushButtonWidget) and widget.text == "Close Tab"))
+                assert close_button.on_clicked
+                find_tab_widget().current_index = 1
+                close_button.on_clicked()
+                # the close runs once the click has been handled, and the tabs are rebuilt once the close has run.
+                document_controller.periodic()
+                document_controller.periodic()
+                self.assertEqual([sessions[0], sessions[2]], list(tabs_window.sessions))
+                self.assertTrue(typing.cast(ScriptsDialog.RunScriptUISession, sessions[1]).is_closed)
+                self.assertFalse(typing.cast(ScriptsDialog.RunScriptUISession, sessions[0]).is_closed)
+                self.assertEqual(2, len(find_tab_widget().children))
+                # the tab which took the place of the closed tab is current.
+                self.assertEqual(1, find_tab_widget().current_index)
+                # closing the last tab closes the window.
+                close_button.on_clicked()
+                document_controller.periodic()
+                document_controller.periodic()
+                close_button.on_clicked()
+                document_controller.periodic()
+                self.assertTrue(all(typing.cast(ScriptsDialog.RunScriptUISession, session).is_closed for session in sessions))
+                self.assertNotIn(tabs_window, document_controller._dialogs)
+            finally:
+                if tabs_window in document_controller._dialogs:
+                    tabs_window.request_close()
+
+    def test_running_a_script_while_the_tabs_window_is_open_adds_a_tab(self):
+        with TestContext.create_memory_context() as test_context, tempfile.TemporaryDirectory() as directory_str:
+            document_controller = test_context.create_document_controller()
+            script_path = pathlib.Path(directory_str) / "added.py"
+            script_path.write_text("print('added')\n")
+            ScriptsDialog.RunScriptDialog(document_controller, ScriptsDialog.RunScriptUISession(document_controller, "script0.py"))
+            tabs_window = ScriptsDialog.tabify_run_script_dialogs(document_controller)
+            scripts_dialog = ScriptsDialog.ScriptsDialog(document_controller)
+            try:
+                self.assertIs(tabs_window, scripts_dialog.run_script(str(script_path)))
+                self.assertEqual(2, len(tabs_window.sessions))
+                session = typing.cast(ScriptsDialog.RunScriptUISession, tabs_window.sessions[1])
+                self.assertEqual(str(script_path), session.runner.script_path)
+                self.assertFalse(any(isinstance(dialog, ScriptsDialog.RunScriptDialog) for dialog in document_controller._dialogs))
+            finally:
+                scripts_dialog.close_window()
+                if tabs_window in document_controller._dialogs:
+                    tabs_window.request_close()
 
     def test_removing_script_releases_its_undelete_log(self):
         # the leak check at the end of the test fails if the undelete log of the removed script is not released.
@@ -789,6 +958,59 @@ class TestScriptsDialogClass(unittest.TestCase):
                         # clearing the filter shows the subfolders closed again, as they were not opened.
                         dialog.handle_favourites_filter_text_edited(list_widget, str())
                         self.assertEqual([directory.name], [item.basename for item in list_widget.items])
+                    finally:
+                        dialog.favourites_include_subfolders = False
+                        dialog.close_window()
+                finally:
+                    document_controller.close()
+            finally:
+                app._set_profile_for_test(None)
+
+    def test_subfolder_within_two_favourite_folders_opens_separately_in_each(self):
+        with TestContext.MemoryProfileContext() as profile_context, tempfile.TemporaryDirectory() as directory_str:
+            app = self._test_setup.app
+            outer = pathlib.Path(directory_str) / "outer"
+            (outer / "inner" / "lib").mkdir(parents=True)
+            (outer / "inner" / "lib" / "deep.py").write_text("print('hay')\n")
+            try:
+                document_model = profile_context.create_document_model(auto_close=False)
+                # the inner folder is a favourite of its own as well as a subfolder of the outer favourite.
+                profile_context.profile.append_script_item(Profile.FolderScriptItem(outer, is_closed=False))
+                profile_context.profile.append_script_item(Profile.FolderScriptItem(outer / "inner", is_closed=False))
+                app._set_profile_for_test(profile_context.profile)
+                document_controller = app.create_document_controller(document_model, "library")
+                try:
+                    dialog = ScriptsDialog.ScriptsDialog(document_controller)
+                    try:
+                        list_widget = dialog.favourites_list_widget
+                        dialog.favourites_include_subfolders = True
+
+                        def toggle(index: int) -> None:
+                            item = list_widget.items[index]
+                            dialog.favourites_delegate.mouse_pressed_in_item(index, Geometry.IntPoint(x=item.indent + 1, y=0), CanvasItem.KeyboardModifiers())
+
+                        def shown() -> list[tuple[int, str]]:
+                            return [(item.indent_level, item.basename) for item in list_widget.items]
+
+                        self.assertEqual([(0, "inner"), (1, "lib"), (0, "outer"), (1, "inner")], shown())
+                        # open the lib subfolder within the outer favourite.
+                        toggle(3)
+                        toggle(4)
+                        self.assertEqual([(0, "inner"), (1, "lib"), (0, "outer"), (1, "inner"), (2, "lib"), (3, "deep.py")], shown())
+                        # opening the lib subfolder of the inner favourite leaves the one within the outer favourite open.
+                        toggle(1)
+                        self.assertEqual([(0, "inner"), (1, "lib"), (2, "deep.py"), (0, "outer"), (1, "inner"), (2, "lib"), (3, "deep.py")], shown())
+                        # closing the lib subfolder within the outer favourite leaves the one of the inner favourite open.
+                        toggle(5)
+                        self.assertEqual([(0, "inner"), (1, "lib"), (2, "deep.py"), (0, "outer"), (1, "inner"), (2, "lib")], shown())
+                        # with the lib subfolder within the outer favourite selected, closing the one of the inner
+                        # favourite keeps the selection on the same item without scrolling the list to it.
+                        list_widget.set_selected_index(5)
+                        with unittest.mock.patch.object(ListCanvasItem.ListCanvasItem, "make_selection_visible") as make_selection_visible:
+                            toggle(1)
+                        self.assertEqual([(0, "inner"), (1, "lib"), (0, "outer"), (1, "inner"), (2, "lib")], shown())
+                        self.assertEqual({4}, dialog.favourites_selection.indexes)
+                        make_selection_visible.assert_not_called()
                     finally:
                         dialog.favourites_include_subfolders = False
                         dialog.close_window()
