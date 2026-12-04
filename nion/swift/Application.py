@@ -288,7 +288,8 @@ class OutputLogHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            message = record.getMessage()
+            # the default format is the message, followed by the traceback or stack which the record carries.
+            message = self.format(record)
         except Exception:
             self.handleError(record)
             return
