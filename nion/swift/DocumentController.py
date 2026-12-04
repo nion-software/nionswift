@@ -244,6 +244,9 @@ class DocumentController(Window.Window):
     """Manage a document window."""
     count = 0  # useful for detecting leaks in tests
 
+    # the window stores the application passed to __init__, which is the Nion Swift application.
+    app: Application.Application | None
+
     def __init__(self, ui: UserInterface.UserInterface, document_model: DocumentModel.DocumentModel,
                  workspace_id: typing.Optional[str] = None, app: typing.Optional[Application.Application] = None,
                  project_reference: typing.Optional[Profile.ProjectReference] = None) -> None:
@@ -556,7 +559,8 @@ class DocumentController(Window.Window):
         return typing.cast(UserInterface.Menu, getattr(self, "_" + menu_id))
 
     def show_about_box(self) -> None:
-        typing.cast(typing.Any, self.app).show_about_box(self)
+        assert self.app
+        self.app.show_about_box(self)
 
     def find_dock_panel(self, dock_panel_id: str) -> typing.Optional[Panel.Panel]:
         """ Return the dock widget by id. """

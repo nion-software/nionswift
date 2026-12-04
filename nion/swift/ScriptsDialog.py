@@ -452,7 +452,7 @@ class RunScriptDialog(Dialog.ActionDialog):
         self.ui = ui
         self.document_controller = document_controller
 
-        app = typing.cast(typing.Any, self.document_controller.app)  # trick typing
+        app = self.document_controller.app
         self.__profile: typing.Optional[Profile.Profile] = app.profile if app else None
 
         self.script_filter_pattern = "(?<!__init__)\\.py$"
