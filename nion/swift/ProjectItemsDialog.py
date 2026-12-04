@@ -211,6 +211,9 @@ class ProjectItemsDialog(Declarative.WindowHandler):
 
         context = ComputationInspector.ComputationInspectorContext(document_controller, self, True)
 
+        app = document_controller.app
+        assert app
+
         items = (
             EntityBrowser.EntityBrowserEntry(context, _("Data Items"), document_controller.document_model, "data_items",
                                              DataModel.DataItem, _("Data Item"), "title", _("Auto")),
@@ -224,7 +227,7 @@ class ProjectItemsDialog(Declarative.WindowHandler):
                                              DataModel.Connection, _("Connection"), "uuid"),
             EntityBrowser.EntityBrowserEntry(context, _("Data Groups"), document_controller.document_model, "data_groups",
                                              DataModel.DataGroup, _("Data Group"), "title"),
-            EntityBrowser.EntityBrowserEntry(context, _("Projects"), typing.cast(typing.Any, document_controller.app).profile, "projects",
+            EntityBrowser.EntityBrowserEntry(context, _("Projects"), app.profile, "projects",
                                              ProjectExtra, _("Project"), "title", _("Project")),
             EntityBrowser.EntityBrowserEntry(context, _("Workspaces"), document_controller.project, "workspaces",
                                              DataModel.Workspace, _("Workspace"), "name"),
