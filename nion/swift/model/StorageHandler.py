@@ -87,8 +87,11 @@ class StorageHandler(typing.Protocol):
         """Prepare the storage handler for moving or renaming the underlying storage."""
         ...
 
-    def remove(self) -> None:
-        """Remove the storage and all associated data."""
+    def remove(self, trash_file_path: pathlib.Path | None = None) -> None:
+        """Remove the storage and all associated data, moving the file to trash_file_path if given.
+
+        The move waits for a read or write of the file in progress on another thread.
+        """
         ...
 
 

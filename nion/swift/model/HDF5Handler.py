@@ -339,11 +339,16 @@ class HDF5Handler(StorageHandler.StorageHandler):
     def __get_data_handle(self) -> DataHandle.DataHandle | None:
         return self.__data_handle_ref() if self.__data_handle_ref else None
 
-    def remove(self) -> None:
-        self.__close_fp()
-        if os.path.isfile(self.__file_path):
-            os.remove(self.__file_path)
-            data_files_logger.debug("data file deleted: %s, file type HDF5", self.__file_path)
+    def remove(self, trash_file_path: pathlib.Path | None = None) -> None:
+        # the lock makes the move or delete wait for a read in progress on another thread.
+        with self.__lock:
+            self.__close_fp()
+            if os.path.isfile(self.__file_path):
+                if trash_file_path:
+                    Utility.move_data_file_to_trash(pathlib.Path(self.__file_path), trash_file_path, reason="data item removed")
+                else:
+                    os.remove(self.__file_path)
+                    data_files_logger.debug("data file deleted: %s, file type HDF5", self.__file_path)
 
     def __close_fp(self) -> None:
         self.__dataset = None

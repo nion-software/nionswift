@@ -1069,11 +1069,9 @@ class FileProjectStorageSystem(ProjectStorageSystem):
     def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, safe: bool = False) -> None:
         assert self.__project_data_path is not None
         file_path = pathlib.Path(storage_handler.reference)
-        trash_file_path = self.__project_data_path / "trash" / file_path.name
         storage_handler.prepare_move()  # moving files in the storage handler requires it to be closed.
-        if safe and file_path.exists():
-            Utility.move_data_file_to_trash(file_path, trash_file_path, reason="data item removed")
-        storage_handler.remove()
+        # a removal which can be undone moves the file into the trash.
+        storage_handler.remove(self.__project_data_path / "trash" / file_path.name if safe else None)
 
     def _replace_storage_handler(self, storage_handler: StorageHandler.StorageHandler, storage_handler_attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandler:
         new_storage_handler = self._make_storage_handler(storage_handler_attributes)
@@ -1402,7 +1400,7 @@ class MemoryStorageHandler(StorageHandler.StorageHandler):
     def prepare_move(self) -> None:
         pass
 
-    def remove(self) -> None:
+    def remove(self, trash_file_path: pathlib.Path | None = None) -> None:
         pass
 
 
