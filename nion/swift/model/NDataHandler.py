@@ -510,17 +510,16 @@ class NDataHandler(StorageHandler.StorageHandler):
                 local_files, dir_files, eocd = parse_zip(fp)
                 return read_data(fp, local_files, dir_files, b"data.npy")
 
-    def remove(self) -> None:
-        """
-            Remove the ndata file reference
-
-            :param reference: the reference to remove
-        """
+    def remove(self, trash_file_path: pathlib.Path | None = None) -> None:
+        # the lock makes the move or delete wait for a read in progress on another thread.
         with self.__lock:
             absolute_file_path = self.__file_path
             if os.path.isfile(absolute_file_path):
-                os.remove(absolute_file_path)
-                data_files_logger.debug("data file deleted: %s, file type ndata", absolute_file_path)
+                if trash_file_path:
+                    Utility.move_data_file_to_trash(pathlib.Path(absolute_file_path), trash_file_path, reason="data item removed")
+                else:
+                    os.remove(absolute_file_path)
+                    data_files_logger.debug("data file deleted: %s, file type ndata", absolute_file_path)
 
 
 class NDataHandlerFactory(StorageHandler.StorageHandlerFactoryLike):
