@@ -275,6 +275,27 @@ def _recording_action(action_id: str, title: str, details: str, *, invoked_from:
         CommandHistory.record(CommandHistory.CommandHistoryEntryKind.ACTION_END, title, identifier=action_id, duration=time.perf_counter() - start_time)
 
 
+class LogMessageListener:
+    """Hold an Output panel's listener to the log handler until it is closed or dropped.
+
+    Close it before dropping it, so that a message logged meanwhile is not lost.
+    """
+
+    def __init__(self, handler: logging.Handler, listener: Event.EventListener) -> None:
+        self.__handler = handler
+        self.__listener: Event.EventListener | None = listener
+
+    def close(self) -> None:
+        """Stop passing log messages."""
+        # emit runs under the handler's lock, so dropping the listener under it too means that a message logged on
+        # another thread meanwhile is not lost.
+        self.__handler.acquire()
+        try:
+            self.__listener = None
+        finally:
+            self.__handler.release()
+
+
 class OutputLogHandler(logging.Handler):
     """Pass each log message at INFO or above to its listeners, the Output panels, and keep the messages logged while it has none."""
 
@@ -299,7 +320,7 @@ class OutputLogHandler(logging.Handler):
             self.__messages.append(message)
 
     def listen(self, handle_kept_log_messages: typing.Callable[[typing.Sequence[str]], None],
-               handle_log_message: typing.Callable[[str], None]) -> Event.EventListener:
+               handle_log_message: typing.Callable[[str], None]) -> LogMessageListener:
         """Pass the kept messages to handle_kept_log_messages, and return a listener which passes each later message to handle_log_message."""
         # emit runs under the handler's lock, so taking the kept messages and listening under it too means that a message
         # logged on another thread meanwhile is not lost or passed twice.
@@ -307,7 +328,7 @@ class OutputLogHandler(logging.Handler):
         try:
             messages, self.__messages = self.__messages, list()
             handle_kept_log_messages(messages)
-            return self.__log_message_event.listen(handle_log_message)
+            return LogMessageListener(self, self.__log_message_event.listen(handle_log_message))
         finally:
             self.release()
 
@@ -505,13 +526,13 @@ class Application(UIApplication.BaseApplication):
         self.__enabled_feature_str_listener = feature_manager.property_changed_event.listen(handle_feature_manager_property_changed)
 
     def listen_log_messages(self, handle_kept_log_messages: typing.Callable[[typing.Sequence[str]], None],
-                            handle_log_message: typing.Callable[[str], None]) -> Event.EventListener:
+                            handle_log_message: typing.Callable[[str], None]) -> LogMessageListener:
         """Listen to the log messages for an Output panel, and return the listener.
 
         handle_kept_log_messages receives the messages logged while no Output panel was listening, and
         handle_log_message receives each later message, on the thread which logs it. Both run while the log handler's
-        lock is held, so they must not wait for a thread which logs. The caller receives messages for as long as it holds
-        the listener.
+        lock is held, so they must not wait for a thread which logs. The caller closes the listener to stop receiving
+        messages.
         """
         return self.__output_log_handler.listen(handle_kept_log_messages, handle_log_message)
 

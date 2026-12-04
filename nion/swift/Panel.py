@@ -28,6 +28,7 @@ from nion.utils import ReferenceCounting
 from nion.utils import Registry
 
 if typing.TYPE_CHECKING:
+    from nion.swift import Application
     from nion.swift import DocumentController
     from nion.swift.model import Persistence
     from nion.swift.model import UISettings
@@ -206,7 +207,7 @@ class OutputPanel(Panel):
         # show the log messages which no Output panel has shown, such as those of the application's startup, and then
         # each new one. the kept messages are queued while the log handler's lock is held, and shown once it is
         # released, so that a thread which logs meanwhile does not wait for the text widget.
-        self.__log_message_listener: Event.EventListener | None = None
+        self.__log_message_listener: Application.LogMessageListener | None = None
         if app := document_controller.app:
             self.__log_message_listener = app.listen_log_messages(queue_kept_log_messages, queue_message)
             safe_emit()
@@ -227,7 +228,9 @@ class OutputPanel(Panel):
         if OutputPanel.__count == 0:
             OutputPanel.deinitialize()
 
-        self.__log_message_listener = None
+        if self.__log_message_listener:
+            self.__log_message_listener.close()
+            self.__log_message_listener = None
         super().close()
 
 
