@@ -6,7 +6,6 @@ import collections
 import dataclasses
 import functools
 import gettext
-import logging
 import sys
 import threading
 import typing
@@ -19,7 +18,6 @@ import weakref
 from nion.swift.model import Feature
 from nion.swift.model import UISettings
 from nion.swift.model import Utility
-from nion.ui import Application
 from nion.ui import CanvasItem
 from nion.ui import Declarative
 from nion.ui import UserInterface
@@ -201,21 +199,17 @@ class OutputPanel(Panel):
             else:
                 self.document_controller.queue_task(safe_emit)
 
-        class OutputPanelHandler(logging.Handler):
+        def queue_kept_log_messages(messages: typing.Sequence[str]) -> None:
+            with self.__lock:
+                self.__q.extend(message.strip() for message in messages)
 
-            def __init__(self, queue_message_fn: typing.Callable[[str], None], records: typing.Sequence[logging.LogRecord]) -> None:
-                super().__init__()
-                self.queue_message_fn = queue_message_fn
-                for record in records or list():
-                    self.emit(record)
-
-            def emit(self, record: logging.LogRecord) -> None:
-                if record.levelno >= logging.INFO:
-                    self.queue_message_fn(record.getMessage())
-
-        self.__output_panel_handler = OutputPanelHandler(queue_message, Application.logging_handler.take_records())
-
-        logging.getLogger().addHandler(self.__output_panel_handler)
+        # show the log messages which no Output panel has shown, such as those of the application's startup, and then
+        # each new one. the kept messages are queued while the log handler's lock is held, and shown once it is
+        # released, so that a thread which logs meanwhile does not wait for the text widget.
+        self.__log_message_listener: Event.EventListener | None = None
+        if app := document_controller.app:
+            self.__log_message_listener = app.listen_log_messages(queue_kept_log_messages, queue_message)
+            safe_emit()
 
         if OutputPanel.__count == 0:
             OutputPanel.initialize()
@@ -233,7 +227,7 @@ class OutputPanel(Panel):
         if OutputPanel.__count == 0:
             OutputPanel.deinitialize()
 
-        logging.getLogger().removeHandler(self.__output_panel_handler)
+        self.__log_message_listener = None
         super().close()
 
 
