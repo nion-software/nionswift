@@ -215,6 +215,15 @@ You can also check which Python environment Swift is using:
 
 This is particularly useful if ``pip install`` was run from a different Python environment.
 
+.. note::
+
+    For bundled or zip-install versions of Nion Swift, ``sys.executable`` may return the
+    Nion Swift executable rather than the bundled ``python.exe``. In this case, remember
+    that packages still need to be installed into the Python environment shipped alongside
+    Swift, not necessarily the Python interpreter reported by ``sys.executable``.
+
+    ::
+
 **Rule of thumb:** If the import fails in the Swift Python Console, the issue is almost certainly packaging, installation, or package discovery rather than Swift plugin loading itself.
 
 2. Check your package discovery configuration
