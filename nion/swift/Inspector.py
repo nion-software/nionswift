@@ -813,47 +813,50 @@ class DisplayLayerPropertyCommandModel(Model.PropertyChangedPropertyModel[typing
 class DisplayLayerChoiceModel(Observable.Observable):
     """A model of a choice of a display layer property's value, with the choice's items and the index of the stored value's item.
 
-    The first item stands for None, which the property stores for its default. Each stored value which isn't one of the
-    values has an item of its own after the others, from when the property first stores it, so that the choice shows it.
+    The first item stands for None, which the property stores for its default. A stored value which isn't one of the values
+    has an item of its own after the others while the property stores it, so that the choice shows it.
     """
 
     def __init__(self, value_model: DisplayLayerPropertyCommandModel, values: typing.Sequence[str], labels: typing.Sequence[str]) -> None:
         super().__init__()
         self.__value_model = value_model
         self.__values = list(values)
-        self.__items = list(labels)
-        self.__add_value_item()
+        self.__labels = list(labels)
+        self.__unknown_value = self.__get_unknown_value()
         self.__value_listener = value_model.property_changed_event.listen(ReferenceCounting.weak_partial(DisplayLayerChoiceModel.__handle_value_changed, self))
 
-    def __add_value_item(self) -> bool:
-        # add an item for a stored value which the choice doesn't have, and return whether it adds one. the choice keeps each
-        # item, since a combo box whose new items don't include its current item writes a cleared index back to this model.
+    def __get_unknown_value(self) -> str | None:
+        # return the stored value if it is set and isn't one of the values, or None otherwise.
         value = self.__value_model.value
-        if value and value not in self.__values:
-            self.__values.append(value)
-            self.__items.append(value)
-            return True
-        return False
+        return value if value and value not in self.__values else None
+
+    @property
+    def __item_values(self) -> list[str]:
+        # the value of each item, the unknown value last.
+        return self.__values + ([self.__unknown_value] if self.__unknown_value else list())
 
     def __handle_value_changed(self, property_name: str) -> None:
         if property_name == "value":
             # notify the items before the index, so that the index is valid for the items.
-            if self.__add_value_item():
+            unknown_value = self.__get_unknown_value()
+            if unknown_value != self.__unknown_value:
+                self.__unknown_value = unknown_value
                 self.notify_property_changed("items")
             self.notify_property_changed("index")
 
     @property
     def items(self) -> typing.Sequence[str]:
-        return list(self.__items)
+        return self.__labels + ([self.__unknown_value] if self.__unknown_value else list())
 
     @property
     def index(self) -> int:
         value = self.__value_model.value
-        return self.__values.index(value) if value in self.__values else 0
+        item_values = self.__item_values
+        return item_values.index(value) if value in item_values else 0
 
     @index.setter
     def index(self, index: int | None) -> None:
-        self.__value_model.value = self.__values[index] if index else None
+        self.__value_model.value = self.__item_values[index] if index else None
 
 
 class LinePlotDisplayLayerHandler(Declarative.Handler):
