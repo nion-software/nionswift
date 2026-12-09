@@ -1824,6 +1824,24 @@ class TestInspectorClass(unittest.TestCase):
             plot_kind_choice_model = line_plot_display_layers_section._handler._line_plot_display_layer_handlers[0].plot_kind_choice_model
             self.assertEqual("spline", plot_kind_choice_model.items[plot_kind_choice_model.index])
 
+    def test_choosing_a_plot_kind_drops_the_unknown_one(self) -> None:
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            display_panel = document_controller.selected_display_panel
+            document_model = document_controller.document_model
+            document_model.append_data_item(DataItem.DataItem(numpy.zeros((8,))))
+            display_item = document_model.display_items[0]
+            display_layer = display_item.display_layers[0]
+            display_layer.plot_kind = "spline"
+            display_panel.set_display_panel_display_item(display_item)
+            document_controller.periodic()  # build the inspector
+            inspector_panel = document_controller.find_dock_panel("inspector-panel")
+            line_plot_display_layers_section = typing.cast(Inspector.LinePlotDisplayLayersInspectorSection, inspector_panel.widget.find_widget_by_id("line_plot_display_layers_inspector_section"))
+            plot_kind_choice_model = line_plot_display_layers_section._handler._line_plot_display_layer_handlers[0].plot_kind_choice_model
+            plot_kind_choice_model.index = 1
+            self.assertEqual("line", display_layer.plot_kind)
+            self.assertNotIn("spline", plot_kind_choice_model.items)
+
     def test_clearing_display_layer_marker_size_in_inspector_restores_the_default(self) -> None:
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()
