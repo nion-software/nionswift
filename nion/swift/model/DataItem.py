@@ -592,6 +592,12 @@ class DataItem(Persistence.PersistentObject):
         # this can occur during acquisition. any other cases?
         super().persistent_object_context_changed()
 
+        # wait for a load in progress on another thread, which takes its data under the mutex, so that the storage moves or
+        # closes the file after it.
+        if not self.persistent_object_context:
+            with self.__data_ref_count_mutex:
+                pass
+
         if self.__in_transaction_state:
             self.__enter_write_delay_state()
         else:

@@ -303,6 +303,53 @@ class TestStorageClass(unittest.TestCase):
             with document_model.ref():
                     self.assertEqual(data_read_count_ref[0], 0)
 
+    def test_removal_waits_for_load_on_another_thread(self):
+        with create_memory_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((8, 8))))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = document_model.data_items[0]
+                load_started = threading.Event()
+                # the read pauses the load on its thread, after the load has checked the data item's context, while the
+                # main thread removes the data item.
+                def data_read(data_item_uuid):
+                    load_started.set()
+                    time.sleep(0.5)
+                listener = profile_context._test_data_read_event.listen(data_read)
+                loaded = list()
+                thread = threading.Thread(target=lambda: loaded.append(data_item.xdata))
+                thread.start()
+                load_started.wait(10)
+                document_model.remove_data_item(data_item)
+                thread.join()
+                self.assertEqual(1, len(loaded))
+                self.assertEqual((8, 8), loaded[0].data_shape)
+
+    def test_close_waits_for_load_on_another_thread(self):
+        with create_memory_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((8, 8))))
+            document_model = profile_context.create_document_model(auto_close=False)
+            load_started = threading.Event()
+            # the read pauses the load on its thread, after the load has checked the data item's context, while the main
+            # thread closes the document model.
+            def data_read(data_item_uuid):
+                load_started.set()
+                time.sleep(0.5)
+            listener = profile_context._test_data_read_event.listen(data_read)
+            loaded = list()
+            with document_model.ref():
+                data_item = document_model.data_items[0]
+                thread = threading.Thread(target=lambda: loaded.append(data_item.xdata))
+                thread.start()
+                load_started.wait(10)
+            thread.join()
+            self.assertEqual(1, len(loaded))
+            self.assertEqual((8, 8), loaded[0].data_shape)
+
     def test_reload_data_item_initializes_display_slice(self):
         with create_memory_profile_context() as profile_context:
             document_model = profile_context.create_document_model(auto_close=False)
