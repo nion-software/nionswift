@@ -274,7 +274,7 @@ class FileProfileContext:
 
     def __init__(self, base_directory: pathlib.Path, no_remove: bool = False, *, large_format_size: int = FileStorageSystem.DEFAULT_LARGE_FORMAT_SIZE,
                  idle_file_delay: float = FileStorageSystem.DEFAULT_IDLE_FILE_DELAY, clock: typing.Callable[[], float] | None = None) -> None:
-        self.project_storage_settings = FileStorageSystem.ProjectStorageSettings(large_format_size=large_format_size, idle_file_delay=idle_file_delay, clock=clock or time.monotonic)
+        self.project_storage_settings = FileStorageSystem.ProjectStorageSettings(large_format_size=large_format_size, idle_file_delay=idle_file_delay, _test_clock=clock or time.monotonic)
         self.workspace_dir = base_directory / "__Test"
         self.profiles_dir = base_directory / "__Test" / "Profiles"
         self.projects_dir = base_directory / "__Test" / "Projects"

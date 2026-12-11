@@ -69,7 +69,7 @@ class ProjectStorageSettings:
     idle_file_delay: float = DEFAULT_IDLE_FILE_DELAY
     """The time, by the clock, after which a data file whose data nobody holds closes."""
 
-    clock: typing.Callable[[], float] = time.monotonic
+    _test_clock: typing.Callable[[], float] = time.monotonic
     """The clock which times idle files, returning the current time in seconds."""
 
 
@@ -1000,7 +1000,7 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         self.__project_data_path = project_data_path
         self.__settings = settings or ProjectStorageSettings()
         # the idle files of this storage's handlers, closed once they have been idle for the delay.
-        self.__idle_files = StorageHandler.IdleFiles(delay=self.__settings.idle_file_delay, clock=self.__settings.clock)
+        self.__idle_files = StorageHandler.IdleFiles(delay=self.__settings.idle_file_delay, clock=self.__settings._test_clock)
         self._file_handler_factories: list[StorageHandler.StorageHandlerFactoryLike] = [NDataHandler.NDataHandlerFactory(), HDF5Handler.HDF5HandlerFactory(self.__idle_files)]
 
     def close(self) -> None:
