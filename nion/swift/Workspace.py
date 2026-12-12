@@ -1091,7 +1091,7 @@ class Workspace:
                     row_display_panels.append(row_display_panel)
                     last_display_panel = row_display_panel
                     row_splitter_canvas_item.insert_canvas_item(row + 1, row_display_panel)
-                row_splitter_canvas_item.splits = [1 // h] * h
+                row_splitter_canvas_item.splits = [1 / h] * h
             else:
                 row_display_panels.append(display_panel)
 
@@ -1113,7 +1113,7 @@ class Workspace:
                         self.__insert_display_panel(self.__display_panels.index(last_display_panel) + 1, column_display_panel)
                         last_display_panel = column_display_panel
                         column_splitter_canvas_item.insert_canvas_item(column + 1, column_display_panel)
-                    column_splitter_canvas_item.splits = [1//w] * w
+                    column_splitter_canvas_item.splits = [1 / w] * w
             else:
                 # When no column splits are made, the returned panels need to include the row panels.
                 new_display_panels.extend(row_display_panels)
