@@ -1949,36 +1949,78 @@ class TestWorkspaceClass(unittest.TestCase):
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()
             root_canvas_item = document_controller.workspace_controller.image_row.children[0]._root_canvas_item()
-            root_canvas_item.layout_immediate(Geometry.IntSize(width=100, height=100))
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=200, height=200))
             workspace_controller = document_controller.workspace_controller
             display_panel = workspace_controller.display_panels[0]
             document_controller.selected_display_panel = display_panel
             document_controller.perform_action("workspace.split_2x2")
-            root_canvas_item.layout_immediate(Geometry.IntSize(width=100, height=100))
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=200, height=200))
             expected_bounds = [
-                Geometry.IntRect.from_tlhw(0, 0, 50, 50),
-                Geometry.IntRect.from_tlhw(0, 50, 50, 50),
-                Geometry.IntRect.from_tlhw(50, 0, 50, 50),
-                Geometry.IntRect.from_tlhw(50, 50, 50, 50)
+                Geometry.IntRect.from_tlhw(0, 0, 100, 100),
+                Geometry.IntRect.from_tlhw(0, 100, 100, 100),
+                Geometry.IntRect.from_tlhw(100, 0, 100, 100),
+                Geometry.IntRect.from_tlhw(100, 100, 100, 100)
             ]
             for bounds, display_panel in zip(expected_bounds, workspace_controller.display_panels):
                 self.assertEqual(bounds.size, display_panel.canvas_bounds.size)
                 self.assertEqual(bounds.origin, display_panel.map_to_global(display_panel.canvas_bounds.origin))
             document_controller.selected_display_panel = workspace_controller.display_panels[3]
             document_controller.perform_action("workspace.split_2x2")
-            root_canvas_item.layout_immediate(Geometry.IntSize(width=100, height=100))
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=200, height=200))
             expected_bounds = [
-                Geometry.IntRect.from_tlhw(0, 0, 50, 50),
-                Geometry.IntRect.from_tlhw(0, 50, 50, 50),
-                Geometry.IntRect.from_tlhw(50, 0, 50, 50),
-                Geometry.IntRect.from_tlhw(50, 50, 25, 25),
-                Geometry.IntRect.from_tlhw(50, 75, 25, 25),
-                Geometry.IntRect.from_tlhw(75, 50, 25, 25),
-                Geometry.IntRect.from_tlhw(75, 75, 25, 25),
+                Geometry.IntRect.from_tlhw(0, 0, 100, 100),
+                Geometry.IntRect.from_tlhw(0, 100, 100, 100),
+                Geometry.IntRect.from_tlhw(100, 0, 100, 100),
+                Geometry.IntRect.from_tlhw(100, 100, 50, 50),
+                Geometry.IntRect.from_tlhw(100, 150, 50, 50),
+                Geometry.IntRect.from_tlhw(150, 100, 50, 50),
+                Geometry.IntRect.from_tlhw(150, 150, 50, 50),
             ]
             for bounds, display_panel in zip(expected_bounds, workspace_controller.display_panels):
                 self.assertEqual(bounds.size, display_panel.canvas_bounds.size)
                 self.assertEqual(bounds.origin, display_panel.map_to_global(display_panel.canvas_bounds.origin))
+
+    def test_split_within_split_keeps_layout_when_shown_again(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            workspace_controller = document_controller.workspace_controller
+
+            def panel_rects() -> list[Geometry.IntRect]:
+                return [Geometry.IntRect(origin=display_panel.map_to_global(display_panel.canvas_bounds.origin), size=display_panel.canvas_bounds.size) for display_panel in workspace_controller.display_panels]
+
+            root_canvas_item = workspace_controller.image_row.children[0]._root_canvas_item()
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=120, height=120))
+            document_controller.selected_display_panel = workspace_controller.display_panels[0]
+            document_controller.perform_action("workspace.split_2x2")
+            document_controller.selected_display_panel = workspace_controller.display_panels[3]
+            document_controller.perform_action("workspace.split_2x2")
+            # the workspace is small enough that the nested panels are held at their minimum width.
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=120, height=120))
+            rects = panel_rects()
+            workspace = workspace_controller._workspace
+            workspace_controller.change_workspace(workspace_controller.new_workspace("Other"))
+            workspace_controller.change_workspace(workspace)
+            # showing a workspace builds a new canvas for it.
+            root_canvas_item = workspace_controller.image_row.children[0]._root_canvas_item()
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=120, height=120))
+            self.assertEqual(rects, panel_rects())
+
+    def test_split_within_split_keeps_panels_at_minimum_width(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            root_canvas_item = document_controller.workspace_controller.image_row.children[0]._root_canvas_item()
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=120, height=120))
+            workspace_controller = document_controller.workspace_controller
+            document_controller.selected_display_panel = workspace_controller.display_panels[0]
+            document_controller.perform_action("workspace.split_2x2")
+            document_controller.selected_display_panel = workspace_controller.display_panels[3]
+            document_controller.perform_action("workspace.split_2x2")
+            root_canvas_item.layout_immediate(Geometry.IntSize(width=120, height=120))
+            # the nested panels need more than half of the width, which the panel beside them gives up.
+            for display_panel in workspace_controller.display_panels:
+                minimum_width = display_panel.layout_sizing.minimum_width
+                assert isinstance(minimum_width, (int, float))
+                self.assertGreaterEqual(display_panel.canvas_bounds.width, minimum_width)
 
     def test_drop_external_on_1x1_replace(self):
         with TestContext.create_memory_context() as test_context:
