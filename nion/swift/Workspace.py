@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # standard libraries
 import copy
+import dataclasses
 import functools
 import gettext
 import json
@@ -10,6 +11,7 @@ import random
 import string
 import threading
 import time
+import types
 import typing
 import uuid
 import weakref
@@ -881,58 +883,80 @@ class Workspace:
     def handle_drop(self, destination_display_panel: DisplayPanel.DisplayPanel, mime_data: UserInterface.MimeData, region: str, x: int, y: int) -> str:
         """Handle dropping a display panel, display item(s), or external file(s) on a region of a display panel.
 
-        Uses the mime_data to determine the source which can be a display panel, one or more display items, or one or more external files dragged in.
-        A single display item is placed in the destination. When the region is "left", "right", "top" or "bottom" the destination is split first.
-        If the region is "plus" then the dragged display item or display panel is composited if supported.
-        Multiple display items, or multiple imported files, are placed in a grid of new panels which replaces the destination.
-        When the region is "left", "right", "top" or "bottom" the grid is placed beside the destination instead.
+        The drop is placed as get_drop_placement decides. Dragged files are imported first, and the grid is sized by the files which imported.
         When dragging a display panel the interaction will move the panel contents into the destination, otherwise it will copy the display items into the destination.
         The replaced_display_panel_content is set on the "move" which will clear the source panel after the drop.
         Returns "move" on success when dragging a display panel, "copy" on success when dragging display items or external files,
         or "ignore" if the drop was not handled, such as when none of the dragged display items exist or none of the files could be imported.
         """
-        source_details: Persistence.PersistentDictType | None = None
-        source_display_item: DisplayItem.DisplayItem | None = None
-        source_display_items: list[DisplayItem.DisplayItem] = list()
-        is_file_drop = False
-        if mime_data.has_format(MimeTypes.DISPLAY_PANEL_MIME_TYPE):
-            source_display_item, source_details = MimeTypes.mime_data_get_panel(mime_data, self.document_model)
-        elif mime_data.has_format(MimeTypes.DISPLAY_ITEMS_MIME_TYPE):
-            source_display_items = MimeTypes.mime_data_get_display_items(mime_data, self.document_model)
-        elif mime_data.has_format(MimeTypes.DISPLAY_ITEM_MIME_TYPE):
-            source_display_item = MimeTypes.mime_data_get_display_item(mime_data, self.document_model)
-        elif mime_data.has_format("text/uri-list"):
-            is_file_drop = True
+        placement = self.get_drop_placement(destination_display_panel, mime_data, region)
+        if not placement:
+            return "ignore"  # The dragged display items no longer exist or nothing which can be dropped was dragged
+        if placement.file_paths:
             index = len(self.document_model.data_items)
-            display_items = self.document_controller.receive_files(mime_data.file_paths, None, index)
-            if len(display_items) == 1:
-                source_display_item = display_items[0]
+            display_items = self.document_controller.receive_files(placement.file_paths, None, index)
+            if not display_items:
+                return "ignore"  # None of the files could be imported
+            placement = dataclasses.replace(placement, layout_shape=self.get_split_for_selection(len(display_items)), display_items=tuple(display_items), file_paths=tuple())
+        self.__apply_drop_placement(destination_display_panel, placement)
+        return "move" if placement.panel_contents is not None else "copy"
+
+    def get_drop_placement(self, display_panel: DisplayPanel.DisplayPanel, mime_data: UserInterface.MimeData, region: str) -> DisplayPanel.DisplayPanelDropPlacement | None:
+        """Return where dropping the mime data on the region of the display panel would put the dragged content.
+
+        The source can be a display panel, one or more display items, or one or more external files, in that order of precedence.
+        A single display item replaces the display panel's content, or goes into a new display panel when the region is "left", "right", "top" or "bottom".
+        On the "plus" region a single display item is added as a layer when the display panel provides a "plus" region for it.
+        Multiple display items or files are placed in a grid which replaces the display panel, or which goes into a new display panel at an edge region.
+        Nothing is imported or changed, so the layout for files counts every dragged file, including any which later fail to import.
+        Returns None when nothing which can be dropped was dragged, such as when none of the dragged display items exist.
+        """
+        display_items: typing.Sequence[DisplayItem.DisplayItem] = tuple()
+        file_paths: typing.Sequence[str] = tuple()
+        panel_contents: typing.Mapping[str, typing.Any] | None = None
+        if mime_data.has_format(MimeTypes.DISPLAY_PANEL_MIME_TYPE):
+            panel_display_item, details = MimeTypes.mime_data_get_panel(mime_data, self.document_model)
+            display_items = (panel_display_item,) if panel_display_item else tuple()
+            panel_contents = types.MappingProxyType(details)
+        elif mime_data.has_format(MimeTypes.DISPLAY_ITEMS_MIME_TYPE):
+            display_items = MimeTypes.mime_data_get_display_items(mime_data, self.document_model)
+        elif mime_data.has_format(MimeTypes.DISPLAY_ITEM_MIME_TYPE):
+            display_item = MimeTypes.mime_data_get_display_item(mime_data, self.document_model)
+            display_items = (display_item,) if display_item else tuple()
+        elif mime_data.has_format("text/uri-list"):
+            file_paths = mime_data.file_paths
+
+        if not display_items and not file_paths and panel_contents is None:
+            return None
+
+        # The display panel decides whether a display item can be added as a layer, through its "plus" drop region.
+        if region == "plus" and len(display_items) == 1 and "plus" in display_panel.get_drop_regions_map(display_items[0]):
+            drop_type = DisplayPanel.DisplayPanelDropType.COMPOSITE
+        elif region in ("left", "right", "top", "bottom"):
+            drop_type = DisplayPanel.DisplayPanelDropType.INSERT
+        else:
+            drop_type = DisplayPanel.DisplayPanelDropType.REPLACE
+        layout_shape = self.get_split_for_selection(len(display_items) + len(file_paths))
+        return DisplayPanel.DisplayPanelDropPlacement(drop_type, region, layout_shape, tuple(display_items), tuple(file_paths), panel_contents)
+
+    def __apply_drop_placement(self, display_panel: DisplayPanel.DisplayPanel, placement: DisplayPanel.DisplayPanelDropPlacement) -> None:
+        """Change the display panel as the placement describes and push the undo command."""
+        display_items = placement.display_items
+        if placement.drop_type == DisplayPanel.DisplayPanelDropType.COMPOSITE and display_panel.handle_drop_display_item(placement.region, display_items[0]):
+            return
+        command: Undo.UndoableCommand
+        if placement.layout_shape != (1, 1):
+            command = ChangeWorkspaceContentsCommand(self, _("Split Display Panel"))
+            self.split_panel_and_insert_display_items(display_panel, display_items, placement.layout_shape, placement.region)
+        else:
+            # Prefer the panel contents over its display item when a display panel is dragged
+            panel_contents = dict(placement.panel_contents) if placement.panel_contents is not None else None
+            display_item = display_items[0] if display_items and panel_contents is None else None
+            if placement.drop_type == DisplayPanel.DisplayPanelDropType.INSERT:
+                command = self.insert_display_panel(display_panel, placement.region, display_item, panel_contents)
             else:
-                source_display_items = list(display_items)
-
-        if source_details is not None:
-            return_type = "move"
-        elif source_display_item or source_display_items:
-            return_type = "copy"
-        else:
-            return "ignore"  # The dragged display items no longer exist or no files were imported
-
-        display_item = source_display_item if source_details is None else None  # Prefer using the details over the display_item in the case of a panel drop
-        if source_display_items:
-            command: Undo.UndoableCommand = ChangeWorkspaceContentsCommand(self, _("Split Display Panel"))
-            panel_split = self.get_split_for_selection(len(source_display_items))
-            self.split_panel_and_insert_display_items(destination_display_panel, source_display_items, panel_split, region)
-            self.document_controller.push_undo_command(command)
-        elif source_display_item and not is_file_drop and destination_display_panel.handle_drop_display_item(region, source_display_item):
-            # A file drag has no display item when it enters the panel, so it never gets a "plus" region and is not added as a layer.
-            pass  # If handle_drop_display_item returns true then the drop was handled by the function
-        elif region == "right" or region == "left" or region == "top" or region == "bottom":
-            command = self.insert_display_panel(destination_display_panel, region, display_item, source_details)
-            self.document_controller.push_undo_command(command)
-        else:
-            command = self.__replace_displayed_display_item(destination_display_panel, display_item, source_details)
-            self.document_controller.push_undo_command(command)
-        return return_type
+                command = self.__replace_displayed_display_item(display_panel, display_item, panel_contents)
+        self.document_controller.push_undo_command(command)
 
     def _replace_displayed_display_item(self, display_panel: DisplayPanel.DisplayPanel,
                                         display_item: typing.Optional[DisplayItem.DisplayItem],
