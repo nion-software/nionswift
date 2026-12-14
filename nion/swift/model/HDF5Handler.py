@@ -369,7 +369,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
             self.__release_file()
             if os.path.isfile(self.__file_path):
                 if trash_file_path:
-                    Utility.move_data_file_to_trash(pathlib.Path(self.__file_path), trash_file_path, reason="data item removed")
+                    StorageHandler.move_data_file_to_trash(pathlib.Path(self.__file_path), trash_file_path, reason="data item removed")
                 else:
                     os.remove(self.__file_path)
                     data_files_logger.debug("data file deleted: %s, file type HDF5", self.__file_path)
