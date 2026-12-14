@@ -2,6 +2,7 @@
 import contextlib
 import typing
 import unittest
+import uuid
 
 # third party libraries
 import numpy
@@ -12,6 +13,7 @@ from nion.swift import Facade
 from nion.swift.model import DataItem
 from nion.swift.model import FileStorageSystem
 from nion.swift.model import Profile
+from nion.swift.model import Project
 from nion.swift.test import TestContext
 
 
@@ -96,3 +98,15 @@ class TestProjectClass(unittest.TestCase):
             viewmodel.update_project_status_label(project_reference.title)
             self.assertFalse(viewmodel.accept_button_enabled.value)
             self.assertEqual(viewmodel.project_name_status_label.value, f"Project Reference \"{reference_path.stem}\" already exists, remove it via Choose Project before proceeding")
+
+    def test_removed_items_keep_what_they_dont_know(self):
+        # a later release writes items and fields which this release doesn't know, next to an item which can't be read.
+        later_items = [{"type": "display_item", "uuid": str(uuid.uuid4())}, {"type": "data_item", "uuid": "later", "until": "emptied"}]
+        removed_items = Project.RemovedItems({"emptied": "2026-12-14", "items": later_items + ["item"]})
+        self.assertEqual([], removed_items.data_items)
+        self.assertEqual({"emptied": "2026-12-14", "items": later_items}, removed_items.value)
+
+    def test_unreadable_removed_items_write_nothing(self):
+        for value in ("removed", ["item"], {"items": "item"}, None):
+            with self.subTest(value=value):
+                self.assertIsNone(Project.RemovedItems(value).value)
