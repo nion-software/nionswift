@@ -1086,7 +1086,7 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         return file_handler_factory.make(self.__project_data_path / self.__get_base_path(storage_handler_attributes))
 
     def _find_storage_handlers(self) -> typing.Sequence[StorageHandler.StorageHandler]:
-        return self.__find_storage_handlers(self.__project_data_path)
+        return self.__make_storage_handlers(self.__find_file_paths(self.__project_data_path))
 
     def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, safe: bool = False) -> None:
         assert self.__project_data_path is not None
@@ -1108,7 +1108,7 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         named_file_paths = {str(file_path) for file_path in trash_dir.glob(self.__get_data_file_stem(data_item_uuid) + ".*")} if trash_dir.exists() else set()
         if (properties := self.__restore_item_from_storage_handlers(self.__make_storage_handlers(named_file_paths), data_item_uuid)) is not None:
             return properties
-        return self.__restore_item_from_storage_handlers(self.__find_storage_handlers(trash_dir, skip_trash=False), data_item_uuid)
+        return self.__restore_item_from_storage_handlers(self.__make_storage_handlers(self.__find_file_paths(trash_dir, skip_trash=False)), data_item_uuid)
 
     def __restore_item_from_storage_handlers(self, storage_handlers: typing.Sequence[StorageHandler.StorageHandler], data_item_uuid: uuid.UUID) -> typing.Optional[PersistentDictType]:
         # restore the data item from whichever storage handler holds it and close the storage handlers.
@@ -1242,7 +1242,7 @@ class FileProjectStorageSystem(ProjectStorageSystem):
 
     def _find_data_items(self, migration_stage: ProjectStorageSystemMigrationStage) -> typing.Sequence[StorageHandler.StorageHandler]:
         migration_stage = typing.cast(FileProjectStorageSystemMigrationStage, migration_stage)
-        return self.__find_storage_handlers(migration_stage.library_folder)
+        return self.__make_storage_handlers(self.__find_file_paths(migration_stage.library_folder))
 
     @staticmethod
     def __get_data_file_stem(data_item_uuid: uuid.UUID) -> str:
@@ -1275,14 +1275,15 @@ class FileProjectStorageSystem(ProjectStorageSystem):
                 return file_handler_factory
         return None
 
-    def __find_storage_handlers(self, directory: typing.Optional[pathlib.Path], *, skip_trash: bool = True) -> typing.Sequence[StorageHandler.StorageHandler]:
+    def __find_file_paths(self, directory: typing.Optional[pathlib.Path], *, skip_trash: bool = True) -> typing.AbstractSet[str]:
+        # the absolute paths of the files in the directory which may be data files.
         absolute_file_paths = set()
         if directory and directory.exists():
             for file_path in directory.rglob("*"):
                 if not skip_trash or file_path.parent.name != "trash":
                     if not file_path.name.startswith("."):
                         absolute_file_paths.add(str(file_path))
-        return self.__make_storage_handlers(absolute_file_paths)
+        return absolute_file_paths
 
     def __make_storage_handlers(self, absolute_file_paths: typing.AbstractSet[str]) -> typing.Sequence[StorageHandler.StorageHandler]:
         # make a storage handler for each of the files which is a data file.
