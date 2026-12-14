@@ -1186,7 +1186,7 @@ class FileProjectStorageSystem(ProjectStorageSystem):
                 continue
             is_item_kept = data_item_uuid in self.__other_version_data_item_uuids
             try:
-                StorageHandler.move_data_file(file_path, None, reason=f"data item {data_item_uuid} removed")
+                StorageHandler.delete_data_file(file_path, reason=f"data item {data_item_uuid} removed")
             except FileNotFoundError:
                 # another program deleted the file since the load, which is what the delete intends.
                 data_files_logger.debug("data file already deleted: %s, reason data item %s removed", file_path, data_item_uuid)
@@ -1214,7 +1214,7 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         # it again.
         file_path = pathlib.Path(storage_handler.reference)
         try:
-            StorageHandler.move_data_file(file_path, None, reason=f"another file of data item {data_item_uuid} chosen, at load")
+            StorageHandler.delete_data_file(file_path, reason=f"another file of data item {data_item_uuid} chosen, at load")
         except FileNotFoundError:
             # a file which vanished since the scan is already gone, as the delete intends.
             data_files_logger.debug("data file already gone: %s, reason another file of data item %s chosen, at load", file_path, data_item_uuid)
@@ -1475,7 +1475,7 @@ class MemoryStorageHandler(StorageHandler.StorageHandler):
     def prepare_move(self) -> None:
         pass
 
-    def remove(self, trash_file_path: pathlib.Path | None = None) -> None:
+    def remove(self) -> None:
         pass
 
 
