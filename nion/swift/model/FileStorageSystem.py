@@ -1048,6 +1048,12 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         # them.
         self.__other_version_data_item_uuids: set[uuid.UUID] = set()
 
+        # whether the load read every file of an existing data folder, and so found the removed data items' files.
+        self.__is_data_folder_scanned = False
+
+        # whether the scan of the data folder found a file with a data file's extension which no handler takes.
+        self.__has_unmatched_data_file = False
+
     def close(self) -> None:
         super().close()
         self.__idle_files.close()
@@ -1131,7 +1137,20 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         return file_handler_factory.make(self.__project_data_path / self.__get_base_path(storage_handler_attributes))
 
     def _find_storage_handlers(self) -> typing.Sequence[StorageHandler.StorageHandler]:
-        return self.__make_storage_handlers(self.__find_file_paths(self.__project_data_path))
+        file_paths = self.__find_file_paths(self.__project_data_path)
+        storage_handlers = self.__make_storage_handlers(file_paths)
+        # a handler doesn't take a data file which it can't open, such as an ndata file which another program holds.
+        data_file_extensions = {file_handler_factory.get_extension() for file_handler_factory in self._file_handler_factories}
+        storage_handler_paths = {pathlib.Path(storage_handler.reference) for storage_handler in storage_handlers}
+        self.__has_unmatched_data_file = any(pathlib.Path(file_path).suffix in data_file_extensions and pathlib.Path(file_path) not in storage_handler_paths for file_path in file_paths)
+        return storage_handlers
+
+    def get_combined_properties(self) -> typing.Tuple[PersistentDictType, typing.Sequence[Persistence.ReaderError]]:
+        is_data_folder_present = self.__project_data_path is not None and self.__project_data_path.exists()
+        combined_properties, reader_errors = super().get_combined_properties()
+        # a file which the load can't read, or which no handler takes, may be that of a removed data item.
+        self.__is_data_folder_scanned = is_data_folder_present and not reader_errors and not self.__has_unmatched_data_file
+        return combined_properties, reader_errors
 
     def _note_removed_data_file(self, data_item_uuid: uuid.UUID, storage_handler: StorageHandler.StorageHandler) -> None:
         self.__removed_file_paths[data_item_uuid] = pathlib.Path(storage_handler.reference)
@@ -1175,14 +1194,16 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         return None
 
     def delete_removed_data_files(self, data_item_uuids: typing.AbstractSet[uuid.UUID]) -> typing.AbstractSet[uuid.UUID]:
-        # a missing data folder may still hold a listed data item's files, and a file of another version stays, so their
-        # items stay listed, as does an item whose files this session doesn't know.
+        # a missing data folder, or a load which didn't read every file, may have missed a listed data item's files, and
+        # a file of another version stays, so their items stay listed.
         if self.__project_data_path is None or not self.__project_data_path.exists():
             return set()
         deleted_data_item_uuids = set()
         for data_item_uuid in sorted(data_item_uuids):
             file_path = self.__removed_file_paths.pop(data_item_uuid, None)
             if file_path is None:
+                if self.__is_data_folder_scanned and data_item_uuid not in self.__other_version_data_item_uuids:
+                    deleted_data_item_uuids.add(data_item_uuid)
                 continue
             is_item_kept = data_item_uuid in self.__other_version_data_item_uuids
             try:
