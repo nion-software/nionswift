@@ -893,11 +893,16 @@ class ProjectStorageSystem(PersistentStorageSystem):
         if isinstance(item, DataItem.DataItem):
             item_uuid = item.uuid
             storage_handler = self._take_restored_storage_handler(item_uuid)
+            restored_properties = storage_handler.read_properties() if storage_handler is not None else None
             if storage_handler is None:
                 storage_handler = self._make_storage_handler(make_storage_handler_attributes(item))
             assert item_uuid not in self.__storage_adapter_map
             persistent_dict = self._get_persistent_dict(item)
             assert persistent_dict is not None
+            if restored_properties is not None and "modified" in restored_properties:
+                # a restored data item keeps the modified of its file, which its own properties leave out, so that a
+                # later removal records the file's modified.
+                persistent_dict["modified"] = restored_properties["modified"]
             storage_adapter = DataItemStorageAdapter(storage_handler, persistent_dict)
             self.__storage_adapter_map[item_uuid] = storage_adapter
         else:

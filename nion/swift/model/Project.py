@@ -374,16 +374,27 @@ class Project(Persistence.PersistentObject):
             if project_version is not None and project_version == FileStorageSystem.PROJECT_VERSION:
                 # only a project which the document model opens loads its removed items here, so the close doesn't
                 # delete the removed data items of another project. the project skips its removed data items, and the
-                # storage closes their files.
+                # storage closes their files. an earlier release can change the file of a removed data item. such a
+                # data item loads, and the project takes its item out of the removed items.
                 removed_items = RemovedItems(properties.get("removed_items"))
                 removed_data_items = {removed_data_item.uuid: removed_data_item for removed_data_item in removed_items.data_items}
                 self._get_persistent_property("removed_items").set_value(properties.get("removed_items"))
+                changed_data_item_uuids = set()
                 for item_d in properties.get("data_items", list()):
                     data_item_uuid = uuid.UUID(item_d["uuid"])
-                    if data_item_uuid in removed_data_items:
-                        self.__storage_system.release_removed_data_item(data_item_uuid)
-                        continue
+                    if (removed_data_item := removed_data_items.get(data_item_uuid)) is not None:
+                        if removed_data_item.modified == item_d.get("modified"):
+                            self.__storage_system.release_removed_data_item(data_item_uuid)
+                            continue
+                        changed_data_item_uuids.add(data_item_uuid)
                     self._load_data_item(item_d)
+                if changed_data_item_uuids:
+                    removed_items.remove_data_items(changed_data_item_uuids)
+                    try:
+                        self.__set_removed_items(removed_items)
+                    except OSError as e:
+                        # the index file keeps the items, and the next load takes them out again.
+                        logging.getLogger("loader").warning(f"Unable to write the removed items of project {self.uuid} ({e}).")
                 for item_d in properties.get("display_items", list()):
                     self._load_display_item(item_d)
                 for item_d in properties.get("data_structures", list()):
