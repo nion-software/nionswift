@@ -1027,6 +1027,79 @@ class TestStorageClass(unittest.TestCase):
                 document_model.append_data_item(handler.read_data_items("ndata", export_path)[0])
                 self.assertFalse(file_path.exists())
 
+    def test_close_drops_item_without_associated_file(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((5, 7))))
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+            # the project lists a removed data item whose file no longer exists, as after a crash between the deletes
+            # and the write of the index file.
+            properties = json.loads(project_path.read_text())
+            properties["removed_items"] = {"items": [{"type": "data_item", "uuid": str(uuid.uuid4()), "until": "close"}]}
+            project_path.write_text(json.dumps(properties))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                pass
+            self.assertNotIn("removed_items", json.loads(project_path.read_text()))
+
+    def test_close_keeps_removed_items_when_data_folder_was_missing_at_open(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+            # the project lists a removed data item whose data folder is missing when the project opens, as on a drive
+            # which isn't mounted, and a new data item makes the data folder again.
+            listed_uuid = str(uuid.uuid4())
+            properties = json.loads(project_path.read_text())
+            properties["removed_items"] = {"items": [{"type": "data_item", "uuid": listed_uuid, "until": "close"}]}
+            project_path.write_text(json.dumps(properties))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((5, 7))))
+            self.assertEqual([listed_uuid], [item["uuid"] for item in json.loads(project_path.read_text())["removed_items"]["items"]])
+
+    def test_close_keeps_removed_items_when_a_data_file_cannot_be_read(self):
+        for extension in (".h5", ".ndata"):
+            with self.subTest(extension=extension), create_temp_profile_context() as profile_context:
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    document_model.append_data_item(DataItem.DataItem(numpy.ones((5, 7))))
+                    project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+                # the project lists a removed data item whose file the load can't read, as one which another program
+                # holds.
+                (project_path.with_name(project_path.stem + " Data") / f"data_UNREADABLE{extension}").write_bytes(bytes(8))
+                listed_uuid = str(uuid.uuid4())
+                properties = json.loads(project_path.read_text())
+                properties["removed_items"] = {"items": [{"type": "data_item", "uuid": listed_uuid, "until": "close"}]}
+                project_path.write_text(json.dumps(properties))
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    pass
+                self.assertEqual([listed_uuid], [item["uuid"] for item in json.loads(project_path.read_text())["removed_items"]["items"]])
+
+    def test_close_keeps_removed_item_of_newer_data_item_version(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                data_item_uuid = str(data_item.uuid)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+            # a later release lists a removed data item whose only file is of its later data item version, as after a
+            # refused delete in that release.
+            with contextlib.closing(NDataHandler.NDataHandler(file_path)) as ndata_handler:
+                properties = ndata_handler.read_properties()
+                ndata_handler.write_properties(properties | {"version": DataItem.DataItem.writer_version + 1}, datetime.datetime.now())
+            project_properties = json.loads(project_path.read_text())
+            project_properties["removed_items"] = {"items": [{"type": "data_item", "uuid": data_item_uuid, "modified": properties["modified"], "until": "close"}]}
+            project_path.write_text(json.dumps(project_properties))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                pass
+            self.assertEqual([data_item_uuid], [item["uuid"] for item in json.loads(project_path.read_text())["removed_items"]["items"]])
+
     def test_refused_delete_of_removed_file_is_retried_at_next_close(self):
         with create_temp_profile_context() as profile_context:
             # the delete is refused when the project closes. Windows refuses to delete a file which is open, and macOS and
