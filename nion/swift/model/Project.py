@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 # standard libraries
+import copy
+import dataclasses
 import functools
 import logging
 import operator
@@ -27,6 +29,80 @@ from nion.utils import ListModel
 PersistentDictType = typing.Dict[str, typing.Any]
 
 ProjectItemType = typing.Union[DataItem.DataItem, DisplayItem.DisplayItem, DataStructure.DataStructure, Connection.Connection, Symbolic.Computation]
+
+
+# the value of a removed data item's until, for one which the project deletes when it closes.
+UNTIL_CLOSE = "close"
+
+
+@dataclasses.dataclass(frozen=True)
+class RemovedDataItem:
+    """A removed data item which the project lists."""
+
+    uuid: uuid.UUID
+    """The removed data item's uuid."""
+
+    modified: str | None
+    """The data item's modified at the removal, as its file holds it, or None."""
+
+    until: str | None
+    """When the project deletes the data item: UNTIL_CLOSE, another value which a later release writes, or None."""
+
+
+class RemovedItems:
+    """The removed items of a project, which the project's index file holds under the removed_items key.
+
+    The value of the key is an object with a list of items, each an object with a type. This release acts on the items of
+    type data_item, and keeps the other items and the fields which it doesn't know. A value which isn't an object, and an
+    item which isn't an object, can't be read, and are dropped.
+    """
+
+    def __init__(self, value: typing.Any) -> None:
+        # typing.Any, since the value is read from JSON. dict and list, since this object changes its own copy.
+        self.__value: dict[str, typing.Any] = copy.deepcopy(value) if isinstance(value, dict) else dict()
+        items = self.__value.get("items")
+        self.__value["items"] = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else list()
+
+    @property
+    def value(self) -> typing.Mapping[str, typing.Any] | None:
+        """Return the value to write under the removed_items key, or None when it holds no items and no other fields."""
+        # typing.Any, since the value is written as JSON.
+        if not self.__value["items"] and len(self.__value) == 1:
+            return None
+        return copy.deepcopy(self.__value)
+
+    @property
+    def data_items(self) -> typing.Sequence[RemovedDataItem]:
+        """Return the removed data items."""
+        return [data_item for data_item in (_get_removed_data_item(item) for item in self.__value["items"]) if data_item is not None]
+
+    def add_data_item(self, data_item: RemovedDataItem) -> None:
+        """Add a removed data item, in place of any item of the same data item."""
+        self.remove_data_items({data_item.uuid})
+        item: dict[str, typing.Any] = {"type": "data_item", "uuid": str(data_item.uuid)}
+        if data_item.modified is not None:
+            item["modified"] = data_item.modified
+        if data_item.until is not None:
+            item["until"] = data_item.until
+        self.__value["items"].append(item)
+
+    def remove_data_items(self, data_item_uuids: typing.AbstractSet[uuid.UUID]) -> None:
+        """Remove the items of the data items."""
+        self.__value["items"] = [item for item in self.__value["items"] if (data_item := _get_removed_data_item(item)) is None or data_item.uuid not in data_item_uuids]
+
+
+# the removed data item which the item describes, or None for an item of another type, or one without a valid uuid.
+# typing.Any, since the item is read from JSON.
+def _get_removed_data_item(item: typing.Mapping[str, typing.Any]) -> RemovedDataItem | None:
+    if item.get("type") != "data_item" or not isinstance(item.get("uuid"), str):
+        return None
+    try:
+        data_item_uuid = uuid.UUID(item["uuid"])
+    except ValueError:
+        return None
+    modified = item.get("modified")
+    until = item.get("until")
+    return RemovedDataItem(data_item_uuid, modified if isinstance(modified, str) else None, until if isinstance(until, str) else None)
 
 
 class Project(Persistence.PersistentObject):
