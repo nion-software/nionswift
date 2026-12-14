@@ -672,7 +672,15 @@ class ProjectStorageSystem(PersistentStorageSystem):
     def _find_storage_handlers(self) -> typing.Sequence[StorageHandler.StorageHandler]: ...
 
     @abc.abstractmethod
-    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, safe: bool = False) -> None: ...
+    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, data_item_uuid: uuid.UUID | None = None) -> None: ...
+
+    @abc.abstractmethod
+    def delete_removed_data_files(self, data_item_uuids: typing.AbstractSet[uuid.UUID]) -> typing.AbstractSet[uuid.UUID]:
+        """Delete the data files of the project's removed data items.
+
+        Return the uuids of the data items whose files no longer exist, so that the project can drop their items.
+        """
+        ...
 
     @abc.abstractmethod
     def _replace_storage_handler(self, storage_handler: StorageHandler.StorageHandler, storage_handler_attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandler: ...
@@ -682,6 +690,24 @@ class ProjectStorageSystem(PersistentStorageSystem):
 
     @abc.abstractmethod
     def _prune(self) -> None: ...
+
+    def _take_restored_storage_handler(self, data_item_uuid: uuid.UUID) -> StorageHandler.StorageHandler | None:
+        # the storage handler of a removed data item's file, for the data item which an undo restores, or None.
+        return None
+
+    def _note_removed_data_file(self, data_item_uuid: uuid.UUID, storage_handler: StorageHandler.StorageHandler) -> None:
+        # record the data file of a data item which the project lists as removed, so that the close deletes it.
+        pass
+
+    def release_removed_data_item(self, data_item_uuid: uuid.UUID) -> None:
+        """Close and record the data file of a data item which the load read and which the project lists as removed."""
+        if (storage_adapter := self.__storage_adapter_map.pop(data_item_uuid, None)) is not None:
+            self._note_removed_data_file(data_item_uuid, storage_adapter.storage_handler)
+            storage_adapter.close()
+
+    def _note_data_item_of_other_version(self, data_item_uuid: uuid.UUID) -> None:
+        # the load found a file of another version of the data item, which it doesn't delete.
+        pass
 
     @abc.abstractmethod
     def _is_storage_handler_named_for_data_item(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> bool: ...
@@ -794,8 +820,11 @@ class ProjectStorageSystem(PersistentStorageSystem):
         # a file of another version stays associated with its data item, as before, unless the data item has a file of
         # this version. then it is closed and left in place.
         for reader_info in reader_info_list:
-            if reader_info.properties.get("version", 0) != DataItem.DataItem.writer_version and data_item_uuids[reader_info] in reader_infos_by_uuid:
-                reader_info.storage_handler.close()
+            if reader_info.properties.get("version", 0) != DataItem.DataItem.writer_version:
+                data_item_uuid = data_item_uuids[reader_info]
+                if data_item_uuid in reader_infos_by_uuid:
+                    reader_info.storage_handler.close()
+                self._note_data_item_of_other_version(data_item_uuid)
         reader_info_list = [reader_info for reader_info in reader_info_list if reader_info in chosen_reader_infos or data_item_uuids[reader_info] not in reader_infos_by_uuid]
 
         # to allow later writing back to storage, associate the data items with their storage adapters
@@ -863,7 +892,9 @@ class ProjectStorageSystem(PersistentStorageSystem):
     def _insert_item(self, parent: Persistence.PersistentObject, name: str, before_index: int, item: Persistence.PersistentObject) -> None:
         if isinstance(item, DataItem.DataItem):
             item_uuid = item.uuid
-            storage_handler = self._make_storage_handler(make_storage_handler_attributes(item))
+            storage_handler = self._take_restored_storage_handler(item_uuid)
+            if storage_handler is None:
+                storage_handler = self._make_storage_handler(make_storage_handler_attributes(item))
             assert item_uuid not in self.__storage_adapter_map
             persistent_dict = self._get_persistent_dict(item)
             assert persistent_dict is not None
@@ -879,7 +910,8 @@ class ProjectStorageSystem(PersistentStorageSystem):
             storage = self.__storage_adapter_map.get(item.uuid)
             assert storage
             data_files_logger.debug("data item removed: %s, data item %s", storage.storage_handler.reference, item.uuid)
-            self._remove_storage_handler(storage.storage_handler, safe=True)
+            # the project lists the removed data item.
+            self._remove_storage_handler(storage.storage_handler, data_item_uuid=item.uuid)
             self.__storage_adapter_map.pop(item.uuid).close()
         else:
             super()._remove_item(parent, name, index, item)
@@ -938,6 +970,10 @@ class ProjectStorageSystem(PersistentStorageSystem):
         if name == "file_path":
             storage = self.__storage_adapter_map.get(data_item.uuid)
             return storage.storage_handler.reference if storage else None
+        if name == "modified":
+            # the data item's modified, as its file holds it.
+            storage = self.__storage_adapter_map.get(data_item.uuid)
+            return storage.properties.get("modified") if storage else None
         return None
 
     def __read_data_item_data(self, data_item: DataItem.DataItem) -> StorageHandler.StoredData | None:
@@ -1002,6 +1038,15 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         # the idle files of this storage's handlers, closed once they have been idle for the delay.
         self.__idle_files = StorageHandler.IdleFiles(delay=self.__settings.idle_file_delay, clock=self.__settings._test_clock)
         self._file_handler_factories: list[StorageHandler.StorageHandlerFactoryLike] = [NDataHandler.NDataHandlerFactory(), HDF5Handler.HDF5HandlerFactory(self.__idle_files)]
+
+        # the data file of each removed data item, by uuid. removing a data item adds its file, and so does the load
+        # for a data item which the project lists as removed. an undo of the removal reads the data item back from the
+        # file, and the restored data item takes the file. the close deletes the files which remain. main thread only.
+        self.__removed_file_paths: dict[uuid.UUID, pathlib.Path] = dict()
+
+        # the data items which have a file of another version, whose items the close keeps. only the main thread changes
+        # them.
+        self.__other_version_data_item_uuids: set[uuid.UUID] = set()
 
     def close(self) -> None:
         super().close()
@@ -1088,12 +1133,21 @@ class FileProjectStorageSystem(ProjectStorageSystem):
     def _find_storage_handlers(self) -> typing.Sequence[StorageHandler.StorageHandler]:
         return self.__make_storage_handlers(self.__find_file_paths(self.__project_data_path))
 
-    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, safe: bool = False) -> None:
-        assert self.__project_data_path is not None
+    def _note_removed_data_file(self, data_item_uuid: uuid.UUID, storage_handler: StorageHandler.StorageHandler) -> None:
+        self.__removed_file_paths[data_item_uuid] = pathlib.Path(storage_handler.reference)
+
+    def _note_data_item_of_other_version(self, data_item_uuid: uuid.UUID) -> None:
+        self.__other_version_data_item_uuids.add(data_item_uuid)
+
+    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, data_item_uuid: uuid.UUID | None = None) -> None:
         file_path = pathlib.Path(storage_handler.reference)
-        storage_handler.prepare_move()  # moving files in the storage handler requires it to be closed.
-        # a removal which can be undone moves the file into the trash.
-        storage_handler.remove(self.__project_data_path / "trash" / file_path.name if safe else None)
+        storage_handler.prepare_move()  # the handler closes its file.
+        if data_item_uuid is not None:
+            # the removal of a data item can be undone, so its file stays in place until the close deletes it.
+            self.__removed_file_paths[data_item_uuid] = file_path
+            data_files_logger.debug("data file of a removed data item: %s, data item %s", file_path, data_item_uuid)
+        else:
+            storage_handler.remove()
 
     def _replace_storage_handler(self, storage_handler: StorageHandler.StorageHandler, storage_handler_attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandler:
         new_storage_handler = self._make_storage_handler(storage_handler_attributes)
@@ -1101,53 +1155,54 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         return new_storage_handler
 
     def _restore_item(self, data_item_uuid: uuid.UUID) -> typing.Optional[PersistentDictType]:
-        assert self.__project_data_path is not None
-        trash_dir = self.__project_data_path / "trash"
-        # a data file in the trash is normally named for its data item, so only that file is read. files named
-        # otherwise are found by reading every file in the trash.
-        named_file_paths = {str(file_path) for file_path in trash_dir.glob(self.__get_data_file_stem(data_item_uuid) + ".*")} if trash_dir.exists() else set()
-        if (properties := self.__restore_item_from_storage_handlers(self.__make_storage_handlers(named_file_paths), data_item_uuid)) is not None:
-            return properties
-        return self.__restore_item_from_storage_handlers(self.__make_storage_handlers(self.__find_file_paths(trash_dir, skip_trash=False)), data_item_uuid)
+        # an undo reads the removed data item back from its data file.
+        file_path = self.__removed_file_paths.get(data_item_uuid)
+        if file_path is None or not file_path.exists():
+            return None
+        file_handler_factory = self.__get_file_handler_factory_for_file(str(file_path))
+        if file_handler_factory is None:
+            return None
+        with contextlib.closing(file_handler_factory.make(file_path)) as storage_handler:
+            properties = storage_handler.read_properties()
+        return Migration.transform_to_latest(properties)
 
-    def __restore_item_from_storage_handlers(self, storage_handlers: typing.Sequence[StorageHandler.StorageHandler], data_item_uuid: uuid.UUID) -> typing.Optional[PersistentDictType]:
-        # restore the data item from whichever storage handler holds it and close the storage handlers.
-        # return the data item properties, or None if none of the storage handlers holds it.
-        assert self.__project_data_path is not None
-        data_item_uuid_str = str(data_item_uuid)
-        try:
-            for storage_handler in storage_handlers:
-                storage_handler_properties = storage_handler.read_properties()
-                assert storage_handler_properties is not None
-                properties = Migration.transform_to_latest(storage_handler_properties)
-                if properties.get("uuid", None) == data_item_uuid_str:
-                    data_item = DataItem.DataItem(item_uuid=data_item_uuid)
-                    with contextlib.closing(data_item):
-                        data_item.begin_reading()
-                        data_item.read_from_dict(properties)
-                        data_item.finish_reading()
-                        old_file_path = storage_handler.reference
-                        new_file_path = storage_handler.factory.make_path(self.__project_data_path / self.__get_base_path(make_storage_handler_attributes(data_item)))
-                        if not os.path.exists(new_file_path):
-                            os.makedirs(os.path.dirname(new_file_path), exist_ok=True)
-                            storage_handler.prepare_move()  # moving files in the storage handler requires it to be closed.
-                            shutil.move(old_file_path, new_file_path)
-                            data_files_logger.debug("data file moved: %s, data item %s, to %s, reason data item restored", old_file_path, data_item_uuid, new_file_path)
-                        self._make_storage_handler(make_storage_handler_attributes(data_item)).close()  # what's this line for?
-                        return properties
-        finally:
-            for storage_handler in storage_handlers:
-                storage_handler.close()
+    def _take_restored_storage_handler(self, data_item_uuid: uuid.UUID) -> StorageHandler.StorageHandler | None:
+        if (file_path := self.__removed_file_paths.pop(data_item_uuid, None)) is not None:
+            file_handler_factory = self.__get_file_handler_factory_for_file(str(file_path))
+            assert file_handler_factory is not None
+            data_files_logger.debug("data file restored: %s, data item %s", file_path, data_item_uuid)
+            return file_handler_factory.make(file_path)
         return None
+
+    def delete_removed_data_files(self, data_item_uuids: typing.AbstractSet[uuid.UUID]) -> typing.AbstractSet[uuid.UUID]:
+        # a missing data folder may still hold a listed data item's files, and a file of another version stays, so their
+        # items stay listed, as does an item whose files this session doesn't know.
+        if self.__project_data_path is None or not self.__project_data_path.exists():
+            return set()
+        deleted_data_item_uuids = set()
+        for data_item_uuid in sorted(data_item_uuids):
+            file_path = self.__removed_file_paths.pop(data_item_uuid, None)
+            if file_path is None:
+                continue
+            is_item_kept = data_item_uuid in self.__other_version_data_item_uuids
+            try:
+                StorageHandler.move_data_file(file_path, None, reason=f"data item {data_item_uuid} removed")
+            except FileNotFoundError:
+                # another program deleted the file since the load, which is what the delete intends.
+                data_files_logger.debug("data file already deleted: %s, reason data item %s removed", file_path, data_item_uuid)
+            except OSError as e:
+                logging.getLogger("loader").warning(f"Unable to delete removed data file {file_path} ({e}).")
+                data_files_logger.debug("removed data file delete refused: %s, error %s", file_path, e)
+                is_item_kept = True
+            if not is_item_kept:
+                deleted_data_item_uuids.add(data_item_uuid)
+        return deleted_data_item_uuids
 
     def _prune(self) -> None:
         if self.__project_data_path:
             trash_dir = self.__project_data_path / "trash"
             for file_path in trash_dir.rglob("*"):
-                # the date is not a reliable way of determining the age since a user may trash an old file. for now,
-                # we just delete anything in the trash at startup. future version may have an index file for
-                # tracking items in the trash. when items are again retained in the trash, update the disabled
-                # test_delete_and_undelete_from_file_storage_system_restores_data_item_after_reload
+                # earlier releases move the files of removed data items into the trash folder, and empty it at startup.
                 file_path.unlink()
                 data_files_logger.debug("trash file deleted at load: %s", file_path)
 
@@ -1166,11 +1221,6 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         except OSError as e:
             logging.getLogger("loader").warning(f"Unable to delete data file {file_path} ({e}).")
             data_files_logger.debug("duplicate data file delete at load refused: %s, data item %s, error %s", file_path, data_item_uuid, e)
-
-    @property
-    def _trash_dir(self) -> pathlib.Path:
-        assert self.__project_data_path is not None
-        return self.__project_data_path / "trash"
 
     def _migrate_data_item(self, reader_info: ReaderInfo, index: int, count: int) -> typing.Optional[ReaderInfo]:
         storage_handler = reader_info.storage_handler
@@ -1275,12 +1325,12 @@ class FileProjectStorageSystem(ProjectStorageSystem):
                 return file_handler_factory
         return None
 
-    def __find_file_paths(self, directory: typing.Optional[pathlib.Path], *, skip_trash: bool = True) -> typing.AbstractSet[str]:
+    def __find_file_paths(self, directory: typing.Optional[pathlib.Path]) -> typing.AbstractSet[str]:
         # the absolute paths of the files in the directory which may be data files.
         absolute_file_paths = set()
         if directory and directory.exists():
             for file_path in directory.rglob("*"):
-                if not skip_trash or file_path.parent.name != "trash":
+                if file_path.parent.name != "trash":
                     if not file_path.name.startswith("."):
                         absolute_file_paths.add(str(file_path))
         return absolute_file_paths
@@ -1487,14 +1537,18 @@ class MemoryProjectStorageSystem(ProjectStorageSystem):
             storage_handlers.append(MemoryStorageHandler(key, self.__data_properties_map, self.__data_map, self._test_data_read_event))
         return storage_handlers
 
-    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, safe: bool = False) -> None:
+    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, data_item_uuid: uuid.UUID | None = None) -> None:
         storage_handler_reference = storage_handler.reference
         data = self.__data_map.pop(storage_handler_reference, None)
         properties = self.__data_properties_map.pop(storage_handler_reference)
-        if safe:
+        if data_item_uuid is not None:
             assert storage_handler_reference not in self.__trash_map
             self.__trash_map[storage_handler_reference] = {"data": data, "properties": properties}
-        storage_handler.close()  # moving files in the storage handler requires it to be closed.
+        storage_handler.close()
+
+    def delete_removed_data_files(self, data_item_uuids: typing.AbstractSet[uuid.UUID]) -> typing.AbstractSet[uuid.UUID]:
+        # the trash map keeps the removed data items, so that a test can restore one after a reload.
+        return set()
 
     def _replace_storage_handler(self, storage_handler: StorageHandler.StorageHandler, storage_handler_attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandler:
         new_storage_handler = self._make_storage_handler(storage_handler_attributes)
