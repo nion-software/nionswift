@@ -41,6 +41,8 @@ from nion.swift.model import DynamicString
 from nion.swift.model import FileStorageSystem
 from nion.swift.model import Graphics
 from nion.swift.model import HDF5Handler
+from nion.swift.model import ImportExportManager
+from nion.swift.model import NDataHandler
 from nion.swift.model import Persistence
 from nion.swift.model import Profile
 from nion.swift.model import StorageHandler
@@ -745,9 +747,9 @@ class TestStorageClass(unittest.TestCase):
             with document_model.ref():
                 read_data_item = document_model.data_items[0]
                 self.assertTrue(numpy.array_equal(read_data_item.data, data))
-                # and then make sure the data file gets removed on disk when removed
                 document_model.remove_data_item(document_model.data_items[0])
-                self.assertFalse(os.path.exists(data_file_path))
+            # the file of a removed data item is deleted when the project closes.
+            self.assertFalse(os.path.exists(data_file_path))
             document_model = None
 
     def test_data_rewrites_to_same_file(self):
@@ -843,54 +845,229 @@ class TestStorageClass(unittest.TestCase):
                 self.assertEqual(1, len(document_model.data_items))
                 self.assertTrue(numpy.array_equal(data, document_model.data_items[0].data))
 
-    def test_delete_and_undelete_from_file_storage_system_restores_data_item_whose_file_was_renamed(self) -> None:
-        # a data file in the trash which is not named for its data item is still found when restoring.
+    def test_open_empties_earlier_trash_folder(self):
         with create_temp_profile_context() as profile_context:
             document_model = profile_context.create_document_model(auto_close=False)
             with document_model.ref():
-                data_item = DataItem.DataItem(numpy.ones((16, 16)))
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((5, 7))))
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+            # an earlier release moves the file of a removed data item into the trash folder of the data folder.
+            trash_folder_path = project_path.with_name(project_path.stem + " Data") / "trash"
+            trash_folder_path.mkdir()
+            trash_file_path = trash_folder_path / "data_REMOVED.ndata"
+            trash_file_path.write_bytes(bytes(8))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertFalse(trash_file_path.exists())
+
+    def test_undo_restores_removed_file_in_place(self):
+        stored = numpy.random.default_rng(64).random((5, 7))
+        # a large format size of 0 stores the data in HDF5, and the default stores it in ndata.
+        for large_format_size in (0, FileStorageSystem.DEFAULT_LARGE_FORMAT_SIZE):
+            with self.subTest(large_format_size=large_format_size), create_temp_profile_context(large_format_size=large_format_size) as profile_context:
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    data_item = DataItem.DataItem(stored)
+                    document_model.append_data_item(data_item)
+                    file_path = pathlib.Path(data_item._test_get_file_path())
+                    # another session, whose path differs from the file's.
+                    data_item.session_id = "20000531-000000"
+                    undelete_log = document_model.remove_data_item_with_log(data_item)
+                    self.assertTrue(file_path.exists())
+                    document_model.undelete_all(undelete_log)
+                    undelete_log.close()
+                    self.assertEqual(file_path, pathlib.Path(document_model.data_items[0]._test_get_file_path()))
+                    project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+                    self.assertNotIn("removed_items", json.loads(project_path.read_text()))
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    self.assertTrue(numpy.array_equal(stored, document_model.data_items[0].data))
+
+    def test_reading_open_project_keeps_removed_items(self):
+        stored = numpy.random.default_rng(65).random((5, 7))
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(stored)
                 document_model.append_data_item(data_item)
-                data_item_uuid = data_item.uuid
-                document_model.remove_data_item(data_item, safe=True)
-                trash_dir = document_model._project.project_storage_system._trash_dir
-                trash_file_path = next(trash_dir.glob("*.ndata"))
-                trash_file_path.rename(trash_dir / "renamed.ndata")
-                document_model.restore_data_item(data_item_uuid)
+                data_item_uuid = str(data_item.uuid)
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+                undelete_log = document_model.remove_data_item_with_log(data_item)
+                # the user chooses the open project in the Open Project dialog, which reads it through a storage of its own.
+                profile_context.create_profile().open_project(project_path)
+                self.assertEqual([data_item_uuid], [item["uuid"] for item in json.loads(project_path.read_text())["removed_items"]["items"]])
+                document_model.undelete_all(undelete_log)
+                undelete_log.close()
+                self.assertTrue(numpy.array_equal(stored, document_model.data_items[0].data))
+
+    def test_close_keeps_removed_items_of_newer_release(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((5, 7))))
+                kept_data_item = DataItem.DataItem(numpy.zeros((5, 7)))
+                document_model.append_data_item(kept_data_item)
+                kept_data_item_uuid = str(kept_data_item.uuid)
+                kept_file_path = pathlib.Path(kept_data_item._test_get_file_path())
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+            with contextlib.closing(NDataHandler.NDataHandler(kept_file_path)) as ndata_handler:
+                kept_modified = ndata_handler.read_properties()["modified"]
+            # a later release lists a removed data item which it keeps past the close, and writes a field which this
+            # release doesn't know.
+            properties = json.loads(project_path.read_text())
+            later_items = [{"type": "data_item", "uuid": kept_data_item_uuid, "modified": kept_modified, "until": "emptied"}]
+            properties["removed_items"] = {"emptied": "2026-12-14", "items": later_items}
+            project_path.write_text(json.dumps(properties))
+            # a removal and the close write the removed items again.
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
                 self.assertEqual(1, len(document_model.data_items))
-                self.assertEqual(data_item_uuid, document_model.data_items[0].uuid)
-                self.assertTrue(numpy.array_equal(numpy.ones((16, 16)), document_model.data_items[0].data))
+                document_model.remove_data_item(document_model.data_items[0])
+            self.assertEqual({"emptied": "2026-12-14", "items": later_items}, json.loads(project_path.read_text())["removed_items"])
+            self.assertTrue(kept_file_path.exists())
 
-    def test_deleted_file_removed_from_file_storage_system_restores_data_item_after_reload(self):
-        # is established for restoring items in the trash.
+    def test_close_keeps_removed_items_when_data_folder_is_missing(self):
         with create_temp_profile_context() as profile_context:
             document_model = profile_context.create_document_model(auto_close=False)
             with document_model.ref():
-                data_item = DataItem.DataItem(numpy.ones((16, 16)))
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
                 document_model.append_data_item(data_item)
-                data_item_uuid = data_item.uuid
-                document_model.remove_data_item(data_item, safe=True)
-            # # read it back
-            document_model = profile_context.create_document_model(auto_close=False)
-            with document_model.ref():
-                self.assertEqual(len(list(document_model._project.project_storage_system._trash_dir.rglob("*"))), 0)
-
-    def disabled_test_delete_and_undelete_from_file_storage_system_restores_data_item_after_reload(self):
-        # this test is disabled for now; launching the application empties the trash until a user interface
-        # is established for restoring items in the trash.
-        with create_temp_profile_context() as profile_context:
-            document_model = profile_context.create_document_model(auto_close=False)
-            with document_model.ref():
-                data_item = DataItem.DataItem(numpy.ones((16, 16)))
-                document_model.append_data_item(data_item)
-                data_item_uuid = data_item.uuid
-                document_model.remove_data_item(data_item, safe=True)
-            # read it back
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+                document_model.remove_data_item(data_item)
+                # the data folder goes missing while the project is open, as when its drive is unplugged.
+                data_folder_path = project_path.with_name(project_path.stem + " Data")
+                data_folder_path.rename(data_folder_path.with_name("moved"))
+            data_folder_path.with_name("moved").rename(data_folder_path)
             document_model = profile_context.create_document_model(auto_close=False)
             with document_model.ref():
                 self.assertEqual(0, len(document_model.data_items))
-                document_model.restore_data_item(data_item_uuid)
-                self.assertEqual(1, len(document_model.data_items))
-                self.assertEqual(data_item_uuid, document_model.data_items[0].uuid)
+            self.assertFalse(file_path.exists())
+
+    def test_close_keeps_removed_items_of_unreadable_project(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                data_item_uuid = str(data_item.uuid)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+            with contextlib.closing(NDataHandler.NDataHandler(file_path)) as ndata_handler:
+                modified = ndata_handler.read_properties()["modified"]
+            # a release which writes a newer project version lists the data item as removed.
+            properties = json.loads(project_path.read_text())
+            properties["version"] = FileStorageSystem.PROJECT_VERSION + 1
+            properties["removed_items"] = {"items": [{"type": "data_item", "uuid": data_item_uuid, "modified": modified, "until": "close"}]}
+            project_path.write_text(json.dumps(properties))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                pass
+            self.assertTrue(file_path.exists())
+            self.assertEqual(data_item_uuid, json.loads(project_path.read_text())["removed_items"]["items"][0]["uuid"])
+
+    def test_load_skips_duplicates_of_removed_item(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                data_item_uuid = str(data_item.uuid)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+            with contextlib.closing(NDataHandler.NDataHandler(file_path)) as ndata_handler:
+                properties = ndata_handler.read_properties()
+            # the removed data item has an older duplicate, which a refused delete leaves, and a file of a later data
+            # item version.
+            stale_file_path = file_path.with_name("data_STALE.ndata")
+            later_file_path = file_path.with_name("data_LATER.ndata")
+            for other_file_path, other_properties in ((stale_file_path, properties | {"modified": "2000-01-01T00:00:00"}), (later_file_path, properties | {"version": DataItem.DataItem.writer_version + 1})):
+                shutil.copyfile(file_path, other_file_path)
+                with contextlib.closing(NDataHandler.NDataHandler(other_file_path)) as ndata_handler:
+                    ndata_handler.write_properties(other_properties, datetime.datetime.now())
+            project_properties = json.loads(project_path.read_text())
+            project_properties["removed_items"] = {"items": [{"type": "data_item", "uuid": data_item_uuid, "modified": properties["modified"], "until": "close"}]}
+            project_path.write_text(json.dumps(project_properties))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertEqual(0, len(document_model.data_items))
+            self.assertEqual([False, False, True], [file_path.exists(), stale_file_path.exists(), later_file_path.exists()])
+
+    def test_close_keeps_imported_copy_of_removed_data_item(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                data_item_uuid = data_item.uuid
+                export_path = profile_context.workspace_dir / "exported.ndata"
+                handler = ImportExportManager.NDataImportExportHandler("ndata1-io-handler", "ndata", ["ndata"])
+                handler.write_display_item(document_model.get_display_item_for_data_item(data_item), export_path, "ndata")
+                document_model.remove_data_item(data_item)
+                # a script imports the export, which keeps the data item's uuid.
+                document_model.append_data_item(handler.read_data_items("ndata", export_path)[0])
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertEqual([data_item_uuid], [data_item.uuid for data_item in document_model.data_items])
+
+    def test_import_of_removed_data_item_deletes_old_file(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                # the data item is from an earlier session, so its import in this session has another path.
+                document_model.session_id = "20000531-000000"
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                export_path = profile_context.workspace_dir / "exported.ndata"
+                handler = ImportExportManager.NDataImportExportHandler("ndata1-io-handler", "ndata", ["ndata"])
+                handler.write_display_item(document_model.get_display_item_for_data_item(data_item), export_path, "ndata")
+                document_model.start_new_session()
+                document_model.remove_data_item(data_item)
+                # a script imports the export, which keeps the data item's uuid.
+                document_model.append_data_item(handler.read_data_items("ndata", export_path)[0])
+                self.assertFalse(file_path.exists())
+
+    def test_refused_delete_of_removed_file_is_retried_at_next_close(self):
+        with create_temp_profile_context() as profile_context:
+            # the delete is refused when the project closes. Windows refuses to delete a file which is open, and macOS and
+            # Linux refuse to delete a file in a read-only folder, but not an open one.
+            with contextlib.ExitStack() as exit_stack:
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                    document_model.append_data_item(data_item)
+                    file_path = pathlib.Path(data_item._test_get_file_path())
+                    if sys.platform == "win32":
+                        exit_stack.enter_context(open(file_path, "rb"))
+                    else:
+                        file_path.parent.chmod(0o555)
+                        exit_stack.callback(file_path.parent.chmod, 0o755)
+                    document_model.remove_data_item(data_item)
+                self.assertTrue(file_path.exists())
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertEqual(0, len(document_model.data_items))
+            self.assertFalse(file_path.exists())
+
+    def test_close_finishes_when_index_cannot_be_written(self):
+        with create_temp_profile_context() as profile_context:
+            # the index file can't be written when the project closes. Windows refuses to replace a file which is open, and
+            # macOS and Linux refuse to make the new index file in a read-only folder.
+            with contextlib.ExitStack() as exit_stack:
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                    document_model.append_data_item(data_item)
+                    file_path = pathlib.Path(data_item._test_get_file_path())
+                    project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+                    document_model.remove_data_item(data_item)
+                    if sys.platform == "win32":
+                        exit_stack.enter_context(open(project_path, "rb"))
+                    else:
+                        project_path.parent.chmod(0o555)
+                        exit_stack.callback(project_path.parent.chmod, 0o755)
+            self.assertFalse(file_path.exists())
 
     def test_file_format_adjusts_to_data_size(self):
         with create_temp_profile_context(large_format_size=256) as profile_context:
@@ -1506,8 +1683,8 @@ class TestStorageClass(unittest.TestCase):
                 data_item.created = DateTime.utcnow()
                 data_item.session_id = "20000531-000000"
                 document_model.remove_data_item(data_item)
-                # make sure it get removed from disk
-                self.assertFalse(os.path.exists(data_file_path))
+            # the file of a removed data item is deleted when the project closes.
+            self.assertFalse(os.path.exists(data_file_path))
             document_model = None
 
     def test_reloading_data_item_with_display_builds_graphics_properly(self):
@@ -1711,7 +1888,8 @@ class TestStorageClass(unittest.TestCase):
                 self.assertTrue(os.path.isfile(data2_file_path))
                 # make sure dependent gets deleted
                 document_model.remove_data_item(document_model.data_items[0])
-                self.assertFalse(os.path.exists(data2_file_path))
+            # the file of a removed data item is deleted when the project closes.
+            self.assertFalse(os.path.exists(data2_file_path))
             document_model = None
 
     def test_properties_are_able_to_be_cleared_and_reloaded(self):

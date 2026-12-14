@@ -133,6 +133,7 @@ class Project(Persistence.PersistentObject):
         self.define_property("mapped_items", list(), changed=self.__property_changed, hidden=True)  # list of item references, used for shortcut variables in scripts
         self.define_property("filter_id", hidden=True)
         self.define_property("data_group_uuid", converter=Converter.UuidToStringConverter(), hidden=True)
+        self.define_property("removed_items", hidden=True)  # the value of the removed_items key, which RemovedItems reads and writes
 
         self.handle_start_read: typing.Optional[typing.Callable[[], None]] = None
         self.handle_insert_model_item: typing.Optional[typing.Callable[[Persistence.PersistentContainerType, str, int, Persistence.PersistentObject], None]] = None
@@ -156,7 +157,9 @@ class Project(Persistence.PersistentObject):
         self.handle_insert_model_item = None
         self.handle_remove_model_item = None
         self.handle_finish_read = None
+        # the storage closes its files before the removed data items are deleted, so that the deletes aren't refused.
         self.__storage_system.close()
+        self.__delete_removed_data_items()
         self.__storage_system = typing.cast(typing.Any, None)
         super().close()
         # released last, so that thumbnails changed while closing the items are written.
@@ -369,7 +372,17 @@ class Project(Persistence.PersistentObject):
         if properties:
             project_version = properties.get("version", None)
             if project_version is not None and project_version == FileStorageSystem.PROJECT_VERSION:
+                # only a project which the document model opens loads its removed items here, so the close doesn't
+                # delete the removed data items of another project. the project skips its removed data items, and the
+                # storage closes their files.
+                removed_items = RemovedItems(properties.get("removed_items"))
+                removed_data_items = {removed_data_item.uuid: removed_data_item for removed_data_item in removed_items.data_items}
+                self._get_persistent_property("removed_items").set_value(properties.get("removed_items"))
                 for item_d in properties.get("data_items", list()):
+                    data_item_uuid = uuid.UUID(item_d["uuid"])
+                    if data_item_uuid in removed_data_items:
+                        self.__storage_system.release_removed_data_item(data_item_uuid)
+                        continue
                     self._load_data_item(item_d)
                 for item_d in properties.get("display_items", list()):
                     self._load_display_item(item_d)
@@ -488,24 +501,38 @@ class Project(Persistence.PersistentObject):
 
     def insert_data_item(self, before_index: int, data_item: DataItem.DataItem) -> None:
         assert not self.get_item_by_uuid("data_items", data_item.uuid)
+        # a script which reads an ndata export of a removed data item can insert it again. the inserted data item
+        # replaces the removed one, so the files of the removed one are deleted.
+        if self.__is_data_item_removed(data_item.uuid):
+            removed_items = RemovedItems(self._get_persistent_property_value("removed_items"))
+            self.__storage_system.delete_removed_data_files({data_item.uuid})
+            removed_items.remove_data_items({data_item.uuid})
+            self.__set_removed_items(removed_items)
         self.insert_item("data_items", before_index, data_item)
         data_item.write_data_if_not_delayed()  # initially write to disk
 
     def remove_data_item(self, data_item: DataItem.DataItem) -> None:
+        # the project lists the removed data item.
+        removed_items = RemovedItems(self._get_persistent_property_value("removed_items"))
+        removed_items.add_data_item(RemovedDataItem(data_item.uuid, self.__storage_system.get_storage_property(data_item, "modified"), UNTIL_CLOSE))
+        self.__set_removed_items(removed_items)
         self.remove_item("data_items", data_item)
 
     def restore_data_item(self, data_item_uuid: uuid.UUID, before_index: int | None = None) -> typing.Optional[DataItem.DataItem]:
-        # restore the data item from the trash, inserting it at before_index or appending it if before_index is None.
+        # restore the removed data item, inserting it at before_index or appending it if before_index is None.
         item_d = self.__storage_system.restore_item(data_item_uuid)
         if item_d is not None:
-            data_item_uuid = uuid.UUID(item_d.get("uuid"))
-            data_item = DataItem.DataItem(item_uuid=data_item_uuid)
+            data_item = DataItem.DataItem(item_uuid=uuid.UUID(item_d.get("uuid")))
             data_item.begin_reading()
             data_item.read_from_dict(item_d)
             data_item.finish_reading()
             assert not self.get_item_by_uuid("data_items", data_item.uuid)
             self.insert_item("data_items", before_index if before_index is not None else len(self.data_items), data_item)
             assert data_item.container == self
+            # the data item leaves the removed items once it is back in the project.
+            removed_items = RemovedItems(self._get_persistent_property_value("removed_items"))
+            removed_items.remove_data_items({data_item.uuid})
+            self.__set_removed_items(removed_items)
             return data_item
         return None
 
@@ -565,6 +592,35 @@ class Project(Persistence.PersistentObject):
 
     def prune(self) -> None:
         self.__storage_system.prune()
+
+    def __delete_removed_data_items(self) -> None:
+        # delete the files of the data items whose until is close, and drop the items whose files no longer exist.
+        removed_items = RemovedItems(self._get_persistent_property_value("removed_items"))
+        data_item_uuids = {removed_data_item.uuid for removed_data_item in removed_items.data_items if removed_data_item.until == UNTIL_CLOSE}
+        if data_item_uuids and (deleted_data_item_uuids := self.__storage_system.delete_removed_data_files(data_item_uuids)):
+            removed_items.remove_data_items(deleted_data_item_uuids)
+            try:
+                self.__set_removed_items(removed_items)
+            except OSError as e:
+                # the files are deleted, and a later close drops their items.
+                logging.getLogger("loader").warning(f"Unable to write the removed items of project {self.uuid} ({e}).")
+
+    def __set_removed_items(self, removed_items: RemovedItems) -> None:
+        # write the removed items through the storage system, since the close deletes removed data items after the
+        # document model clears the project's persistent object context.
+        value = removed_items.value
+        self._get_persistent_property("removed_items").set_value(value)
+        if value is not None:
+            self.property_changed("removed_items", value)
+        else:
+            self.clear_property("removed_items")
+
+    def __is_data_item_removed(self, data_item_uuid: uuid.UUID) -> bool:
+        # whether the project lists the data item as removed, read from the value without a copy, since every insert
+        # checks it.
+        value = self._get_persistent_property_value("removed_items")
+        items = value.get("items") if isinstance(value, dict) else None
+        return isinstance(items, list) and any(isinstance(item, dict) and (removed_data_item := _get_removed_data_item(item)) is not None and removed_data_item.uuid == data_item_uuid for item in items)
 
     def migrate_to_latest(self) -> None:
         self.__storage_system.migrate_to_latest()
