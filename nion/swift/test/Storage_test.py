@@ -1100,6 +1100,76 @@ class TestStorageClass(unittest.TestCase):
                 pass
             self.assertEqual([data_item_uuid], [item["uuid"] for item in json.loads(project_path.read_text())["removed_items"]["items"]])
 
+    def test_load_reads_file_changed_after_removal(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                data_item_uuid = str(data_item.uuid)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+            # an earlier release, which doesn't read the removed items, changed the data item after its removal. the
+            # data item also has a file of a later data item version, so that the close keeps its item.
+            later_file_path = file_path.with_name("data_LATER.ndata")
+            shutil.copyfile(file_path, later_file_path)
+            with contextlib.closing(NDataHandler.NDataHandler(later_file_path)) as ndata_handler:
+                ndata_handler.write_properties(ndata_handler.read_properties() | {"version": DataItem.DataItem.writer_version + 1}, datetime.datetime.now())
+            properties = json.loads(project_path.read_text())
+            properties["removed_items"] = {"items": [{"type": "data_item", "uuid": data_item_uuid, "modified": "2000-01-01T00:00:00", "until": "close"}]}
+            project_path.write_text(json.dumps(properties))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertEqual([data_item_uuid], [str(data_item.uuid) for data_item in document_model.data_items])
+            self.assertTrue(file_path.exists())
+            self.assertNotIn("removed_items", json.loads(project_path.read_text()))
+
+    def test_open_finishes_when_index_cannot_be_written(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                data_item_uuid = data_item.uuid
+                project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+            # an earlier release changed the data item after its removal, and the index file can't be written when
+            # the project opens. Windows refuses to replace a file which is open, and macOS and Linux refuse to make the new
+            # index file in a read-only folder.
+            properties = json.loads(project_path.read_text())
+            properties["removed_items"] = {"items": [{"type": "data_item", "uuid": str(data_item_uuid), "modified": "2000-01-01T00:00:00", "until": "close"}]}
+            project_path.write_text(json.dumps(properties))
+            with contextlib.ExitStack() as exit_stack:
+                if sys.platform == "win32":
+                    exit_stack.enter_context(open(project_path, "rb"))
+                else:
+                    project_path.parent.chmod(0o555)
+                    exit_stack.callback(project_path.parent.chmod, 0o755)
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    self.assertEqual([data_item_uuid], [data_item.uuid for data_item in document_model.data_items])
+
+    def test_removal_after_undo_stays_removed(self):
+        with create_temp_profile_context() as profile_context:
+            # the delete is refused when the project closes. Windows refuses to delete a file which is open, and macOS and
+            # Linux refuse to delete a file in a read-only folder, but not an open one.
+            with contextlib.ExitStack() as exit_stack:
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    document_model.append_data_item(DataItem.DataItem(numpy.ones((5, 7))))
+                    undelete_log = document_model.remove_data_item_with_log(document_model.data_items[0])
+                    document_model.undelete_all(undelete_log)
+                    undelete_log.close()
+                    file_path = pathlib.Path(document_model.data_items[0]._test_get_file_path())
+                    if sys.platform == "win32":
+                        exit_stack.enter_context(open(file_path, "rb"))
+                    else:
+                        file_path.parent.chmod(0o555)
+                        exit_stack.callback(file_path.parent.chmod, 0o755)
+                    document_model.remove_data_item(document_model.data_items[0])
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertEqual(0, len(document_model.data_items))
+
     def test_refused_delete_of_removed_file_is_retried_at_next_close(self):
         with create_temp_profile_context() as profile_context:
             # the delete is refused when the project closes. Windows refuses to delete a file which is open, and macOS and
