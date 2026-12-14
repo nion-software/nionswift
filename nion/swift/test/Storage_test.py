@@ -10,7 +10,6 @@ import os
 import pathlib
 import shutil
 import sys
-import tempfile
 import threading
 import time
 import typing
@@ -1334,26 +1333,22 @@ class TestStorageClass(unittest.TestCase):
                 with document_model.ref():
                     self.assertTrue(numpy.array_equal(expected, document_model.data_items[0].data))
 
-    def test_move_of_open_data_file_is_refused(self):
+    def test_delete_of_open_data_file_is_refused(self):
         with create_temp_profile_context() as profile_context:
             file_path = profile_context.workspace_dir / "data.h5"
-            new_file_path = profile_context.workspace_dir / "moved.h5"
             file = HDF5Handler.HDF5FileEntry(file_path)
             file.open()
             try:
                 with self.assertRaises(PermissionError):
-                    StorageHandler.move_data_file(file_path, new_file_path)
-                with self.assertRaises(PermissionError):
-                    StorageHandler.move_data_file(file_path, None)
+                    StorageHandler.delete_data_file(file_path)
                 # another spelling of the open path is refused too.
                 with self.assertRaises(PermissionError):
-                    StorageHandler.move_data_file(file_path.parent / ".." / file_path.parent.name / file_path.name, None)
+                    StorageHandler.delete_data_file(file_path.parent / ".." / file_path.parent.name / file_path.name)
                 self.assertTrue(file_path.exists())
             finally:
                 file.close()
-            StorageHandler.move_data_file(file_path, new_file_path)
+            StorageHandler.delete_data_file(file_path)
             self.assertFalse(file_path.exists())
-            self.assertTrue(new_file_path.exists())
 
     def test_hdf5_files_close_once_idle(self):
         stored_list = [numpy.random.default_rng(46 + index).random((3, 5 + index, 7)).astype(numpy.float32) for index in range(4)]
@@ -5824,26 +5819,6 @@ class TestStorageClass(unittest.TestCase):
                 app._set_profile_for_test(None)
                 app.exit()
                 app.deinitialize()
-
-    def test_move_of_data_file_refused_by_the_file_system_leaves_no_copy_at_the_new_path(self):
-        with tempfile.TemporaryDirectory() as directory:
-            data_dir = pathlib.Path(directory) / "data"
-            data_dir.mkdir()
-            file_path = data_dir / "data.h5"
-            file_path.write_bytes(bytes(8))
-            new_file_path = pathlib.Path(directory) / "trash" / "data.h5"
-            new_file_path.parent.mkdir()
-            # the move is refused while the file stays readable, so that a copy could be made. Windows refuses to move a
-            # file which is open, and macOS and Linux refuse to move a file out of a read-only folder, but not an open one.
-            with contextlib.ExitStack() as exit_stack:
-                if sys.platform == "win32":
-                    exit_stack.enter_context(open(file_path, "rb"))
-                else:
-                    data_dir.chmod(0o555)
-                    exit_stack.callback(data_dir.chmod, 0o755)
-                with self.assertRaises(OSError):
-                    StorageHandler.move_data_file(file_path, new_file_path)
-            self.assertFalse(new_file_path.exists())
 
 
 def get_document_controller(app: Application.Application) -> DocumentController.DocumentController | None:
