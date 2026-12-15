@@ -250,6 +250,13 @@ def is_data_file_open(path: pathlib.Path) -> bool:
         return get_data_file_path_key(path) in _open_data_file_path_counts
 
 
+def get_data_file_generation(properties: typing.Mapping[str, typing.Any]) -> int:
+    """Return the generation of the data file whose properties are given, 0 for a file without one."""
+    # typing.Any, since the properties are read from JSON.
+    generation = properties.get("generation", 0)
+    return generation if isinstance(generation, int) and generation > 0 else 0
+
+
 def delete_data_file(file_path: pathlib.Path, *, reason: str | None = None) -> None:
     """Delete the data file at file_path.
 

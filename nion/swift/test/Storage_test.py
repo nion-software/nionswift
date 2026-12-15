@@ -4917,6 +4917,26 @@ class TestStorageClass(unittest.TestCase):
                 data_file_paths = {file_path for file_path in data_folder.rglob("*") if file_path.is_file()}
                 self.assertEqual({item_file_path}, data_file_paths)
 
+    def test_load_prefers_file_of_higher_generation(self):
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+            # a second file of the data item, of generation 1.
+            replacement_file_path = file_path.with_name(file_path.stem + "-1.h5")
+            shutil.copyfile(file_path, replacement_file_path)
+            with contextlib.closing(HDF5Handler.HDF5Handler(replacement_file_path, HDF5Handler.HDF5HandlerFactory())) as handler:
+                properties = handler.read_properties()
+                handler.write_data(numpy.zeros((5, 7)), DataAndMetadata.DataDescriptor(False, 0, 2), datetime.datetime.now())
+                handler.write_properties(properties | {"generation": 1}, datetime.datetime.now())
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertTrue(numpy.array_equal(numpy.zeros((5, 7)), document_model.data_items[0].data))
+            self.assertFalse(file_path.exists())
+
     def test_restoring_data_item_after_loading_two_files_for_it_does_not_restore_other_file(self):
         item_data = numpy.random.default_rng(55).random((5, 6, 7)).astype(numpy.float32)
         copy_data = item_data + 100.0
