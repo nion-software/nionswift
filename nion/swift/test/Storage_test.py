@@ -1589,7 +1589,7 @@ class TestStorageClass(unittest.TestCase):
             with document_model.ref():
                 open_count = HDF5Handler.HDF5FileEntry._open_count
                 data_item = document_model.data_items[0]
-                # data of a new shape gives up the file for a new one, which is queued as idle; its data is then held, as a
+                # data of a new shape releases the file for a new one, which is queued as idle; its data is then held, as a
                 # display holds it.
                 data_item.set_data(replacement)
                 with data_item.data_ref():
