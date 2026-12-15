@@ -4,8 +4,10 @@ import collections
 import dataclasses
 import datetime
 import errno
+import logging
 import os
 import pathlib
+import re
 import threading
 import typing
 import uuid
@@ -95,13 +97,6 @@ class StorageHandler(typing.Protocol):
         """Close the file of the underlying storage, if the handler keeps it open.
 
         The file is then free to be copied, deleted or left alone, and the handler opens it again when it is next used.
-        """
-        ...
-
-    def remove(self) -> None:
-        """Remove the storage and all associated data, deleting the file.
-
-        The delete waits for a read or write of the file in progress on another thread.
         """
         ...
 
@@ -277,6 +272,30 @@ def check_data_file_properties(properties: typing.Mapping[str, typing.Any], file
         raise IncompleteDataFileError(file_path)
 
 
+def with_data_file_generation(properties: typing.Mapping[str, typing.Any], generation: int) -> dict[str, typing.Any]:
+    """Return a copy of the properties which records the generation, without the key for generation 0."""
+    # typing.Any, since the properties are written as JSON. a dict, since Utility.clean_dict takes one.
+    properties_copy = dict(properties)
+    if generation > 0:
+        properties_copy["generation"] = generation
+    else:
+        properties_copy.pop("generation", None)
+    return properties_copy
+
+
+def make_replacement_data_file_path(file_path: pathlib.Path, generation: int) -> pathlib.Path:
+    """Return a path beside the data file for its replacement of the given generation.
+
+    The name is the data file's stem with any generation suffix replaced by the given generation, or by the next higher
+    number which no file has.
+    """
+    stem = re.sub(r"-[0-9]+$", "", file_path.stem)
+    suffix_number = generation
+    while (replacement_file_path := file_path.with_name(f"{stem}-{suffix_number}{file_path.suffix}")).exists():
+        suffix_number += 1
+    return replacement_file_path
+
+
 def delete_data_file(file_path: pathlib.Path, *, reason: str | None = None) -> None:
     """Delete the data file at file_path.
 
@@ -288,7 +307,47 @@ def delete_data_file(file_path: pathlib.Path, *, reason: str | None = None) -> N
     if is_data_file_open(file_path):
         raise PermissionError(errno.EACCES, "Data file is open in this process", str(file_path))
     os.remove(file_path)
+    # a deleted file needs no retry, and a later file may take its path.
+    with _unused_data_file_paths_lock:
+        _unused_data_file_paths.discard(file_path)
     if reason is not None:
         Utility.data_files_logger.debug("data file deleted: %s, reason %s", file_path, reason)
     else:
         Utility.data_files_logger.debug("data file deleted: %s", file_path)
+
+
+# the data files whose delete was refused. delete_unused_data_files tries again to delete them. the lock protects the set.
+_unused_data_file_paths: set[pathlib.Path] = set()
+_unused_data_file_paths_lock = threading.Lock()
+
+
+def delete_unused_data_file(file_path: pathlib.Path, *, reason: str) -> None:
+    """Delete a data file which its handler no longer uses, or keep it for delete_unused_data_files if the delete is refused.
+
+    It reports a refused delete on the loader log.
+    """
+    try:
+        delete_data_file(file_path, reason=reason)
+    except FileNotFoundError:
+        # the file is already gone, as the delete intends.
+        pass
+    except OSError as e:
+        logging.getLogger("loader").warning(f"Unable to delete data file {file_path} ({e}).")
+        Utility.data_files_logger.debug("unused data file delete refused: %s, error %s", file_path, e)
+        with _unused_data_file_paths_lock:
+            _unused_data_file_paths.add(file_path)
+
+
+def delete_unused_data_files() -> None:
+    """Try again to delete the data files whose delete was refused."""
+    with _unused_data_file_paths_lock:
+        file_paths = sorted(_unused_data_file_paths)
+    for file_path in file_paths:
+        try:
+            delete_data_file(file_path, reason="unused, retried")
+        except FileNotFoundError:
+            # the file is already gone, as the delete intends.
+            with _unused_data_file_paths_lock:
+                _unused_data_file_paths.discard(file_path)
+        except OSError as e:
+            Utility.data_files_logger.debug("unused data file delete refused: %s, error %s", file_path, e)

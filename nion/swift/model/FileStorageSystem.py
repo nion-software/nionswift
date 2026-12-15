@@ -104,9 +104,11 @@ class ReaderInfo:
 class DataItemStorageAdapter:
     """Persistent storage for writing data item properties, relationships, and data to its storage handler."""
 
-    def __init__(self, storage_handler: StorageHandler.StorageHandler, properties: PersistentDictType) -> None:
+    def __init__(self, storage_handler: StorageHandler.StorageHandler, properties: PersistentDictType, generation: int) -> None:
         self.__storage_handler = storage_handler
         self.__properties = properties
+        # the generation of the data file, which each properties write records.
+        self.__generation = generation
 
     def close(self) -> None:
         if self.__storage_handler:
@@ -121,9 +123,14 @@ class DataItemStorageAdapter:
     def storage_handler(self) -> StorageHandler.StorageHandler:
         return self.__storage_handler
 
+    @property
+    def generation(self) -> int:
+        return self.__generation
+
     def rewrite_item(self, item: Persistence.PersistentObject) -> None:
         file_datetime = getattr(item, "created_local")
-        self.__storage_handler.write_properties(Migration.transform_from_latest(copy.deepcopy(self.__properties)), file_datetime)
+        properties = Migration.transform_from_latest(copy.deepcopy(self.__properties))
+        self.__storage_handler.write_properties(StorageHandler.with_data_file_generation(properties, self.__generation), file_datetime)
 
     def update_data(self, item: Persistence.PersistentObject, data: StorageHandler.StoredData | None, data_descriptor: DataAndMetadata.DataDescriptor | None) -> None:
         file_datetime = getattr(item, "created_local")
@@ -672,7 +679,7 @@ class ProjectStorageSystem(PersistentStorageSystem):
     def _find_storage_handlers(self) -> typing.Sequence[StorageHandler.StorageHandler]: ...
 
     @abc.abstractmethod
-    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, data_item_uuid: uuid.UUID | None = None) -> None: ...
+    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, data_item_uuid: uuid.UUID) -> None: ...
 
     @abc.abstractmethod
     def delete_removed_data_files(self, data_item_uuids: typing.AbstractSet[uuid.UUID]) -> typing.AbstractSet[uuid.UUID]:
@@ -683,7 +690,10 @@ class ProjectStorageSystem(PersistentStorageSystem):
         ...
 
     @abc.abstractmethod
-    def _replace_storage_handler(self, storage_handler: StorageHandler.StorageHandler, storage_handler_attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandler: ...
+    def _make_replacement_storage_handler(self, storage_handler: StorageHandler.StorageHandler, file_handler_factory: StorageHandler.StorageHandlerFactoryLike, storage_handler_attributes: StorageHandler.StorageHandlerAttributes, generation: int) -> StorageHandler.StorageHandler: ...
+
+    @abc.abstractmethod
+    def _delete_unused_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, reason: str) -> None: ...
 
     @abc.abstractmethod
     def _restore_item(self, data_item_uuid: uuid.UUID) -> typing.Optional[PersistentDictType]: ...
@@ -773,7 +783,7 @@ class ProjectStorageSystem(PersistentStorageSystem):
     def register_storage_handler(self, storage_handler: StorageHandler.StorageHandler, properties: PersistentDictType) -> None:
         data_item_uuid = uuid.UUID(properties["uuid"])
         assert data_item_uuid not in self.__storage_adapter_map
-        storage_adapter = DataItemStorageAdapter(storage_handler, properties)
+        storage_adapter = DataItemStorageAdapter(storage_handler, properties, StorageHandler.get_data_file_generation(properties))
         self.__storage_adapter_map[data_item_uuid] = storage_adapter
 
     def get_combined_properties(self) -> typing.Tuple[PersistentDictType, typing.Sequence[Persistence.ReaderError]]:
@@ -839,7 +849,7 @@ class ProjectStorageSystem(PersistentStorageSystem):
             storage_handler = reader_info.storage_handler
             combined_properties = reader_info.properties
             data_item_uuid = data_item_uuids[reader_info]
-            storage_adapter = DataItemStorageAdapter(storage_handler, combined_properties)
+            storage_adapter = DataItemStorageAdapter(storage_handler, combined_properties, StorageHandler.get_data_file_generation(combined_properties))
             old_storage_adapter = self.__storage_adapter_map.pop(data_item_uuid, None)
             if old_storage_adapter:
                 old_storage_adapter.close()
@@ -910,7 +920,8 @@ class ProjectStorageSystem(PersistentStorageSystem):
                 # a restored data item keeps the modified of its file, which its own properties leave out, so that a
                 # later removal records the file's modified.
                 persistent_dict["modified"] = restored_properties["modified"]
-            storage_adapter = DataItemStorageAdapter(storage_handler, persistent_dict)
+            generation = StorageHandler.get_data_file_generation(restored_properties) if restored_properties is not None else 0
+            storage_adapter = DataItemStorageAdapter(storage_handler, persistent_dict, generation)
             self.__storage_adapter_map[item_uuid] = storage_adapter
         else:
             super()._insert_item(parent, name, before_index, item)
@@ -993,35 +1004,47 @@ class ProjectStorageSystem(PersistentStorageSystem):
         assert storage_adapter
         return storage_adapter.load_data(data_item)
 
-    def __ensure_valid_storage_adapter(self, data_item: DataItem.DataItem, n_bytes: int, force_large_format: bool) -> DataItemStorageAdapter:
-        # check to see if the existing storage adapter is still suitable for the data item with the new size n_bytes
-        # if not, create a new storage adapter and replace the old one.
+    @contextlib.contextmanager
+    def __storage_adapter_for_write(self, data_item: DataItem.DataItem, n_bytes: int) -> typing.Iterator[DataItemStorageAdapter]:
+        # give the storage adapter for a write of data of n_bytes: the data item's adapter, or a new one of the next
+        # generation if the data needs another storage type. after the write to a new adapter, write the properties,
+        # switch the data item to it, and delete the old file.
         storage_adapter = self.__storage_adapter_map.get(data_item.uuid)
         assert storage_adapter
         storage_handler = storage_adapter.storage_handler
         storage_handler_attributes = make_storage_handler_attributes(data_item, n_bytes)
-        storage_handler_type = self._get_storage_handler_factory(storage_handler_attributes).get_storage_handler_type()
-        if storage_handler_type != storage_handler.storage_handler_type:
-            properties = storage_adapter.properties
-            new_storage_handler = self._replace_storage_handler(storage_handler, storage_handler_attributes)
-            data_files_logger.debug("data file storage type changed: %s, data item %s, previous file %s", new_storage_handler.reference, data_item.uuid, storage_handler.reference)
-            storage_handler.close()
-            new_storage_adapter = DataItemStorageAdapter(new_storage_handler, properties)
-            self.__storage_adapter_map[data_item.uuid] = new_storage_adapter
+        file_handler_factory = self._get_storage_handler_factory(storage_handler_attributes)
+        if file_handler_factory.get_storage_handler_type() == storage_handler.storage_handler_type:
+            yield storage_adapter
+            return
+        generation = storage_adapter.generation + 1
+        new_storage_handler = self._make_replacement_storage_handler(storage_handler, file_handler_factory, storage_handler_attributes, generation)
+        new_storage_adapter = DataItemStorageAdapter(new_storage_handler, storage_adapter.properties, generation)
+        try:
+            yield new_storage_adapter
             new_storage_adapter.rewrite_item(data_item)
-            return new_storage_adapter
-        return storage_adapter
+        except BaseException:
+            # delete the new file on any failure, an interrupt included, and keep the old one.
+            try:
+                self._delete_unused_storage_handler(new_storage_handler, reason="write failed")
+            finally:
+                new_storage_handler.close()
+            raise
+        self.__storage_adapter_map[data_item.uuid] = new_storage_adapter
+        data_files_logger.debug("data file replaced: %s, data item %s, previous file %s", new_storage_handler.reference, data_item.uuid, storage_handler.reference)
+        self._delete_unused_storage_handler(storage_handler, reason="replaced")
+        storage_handler.close()
 
     def __write_data_item_data(self, data_item: DataItem.DataItem, data: StorageHandler.StoredData | None) -> None:
         if not self.is_write_delayed(data_item):
             n_bytes = typing.cast(int, numpy.prod(data.shape, dtype=numpy.int64)) * numpy.dtype(data.dtype).itemsize if data is not None else 0
-            storage_adapter = self.__ensure_valid_storage_adapter(data_item, n_bytes, False)
-            storage_adapter.update_data(data_item, data, data_item.data_descriptor)
+            with self.__storage_adapter_for_write(data_item, n_bytes) as storage_adapter:
+                storage_adapter.update_data(data_item, data, data_item.data_descriptor)
 
     def __reserve_data_item_data(self, data_item: DataItem.DataItem, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, data_descriptor: DataAndMetadata.DataDescriptor) -> None:
         n_bytes = typing.cast(int, numpy.prod(data_shape, dtype=numpy.int64)) * numpy.dtype(data_dtype).itemsize
-        storage_adapter = self.__ensure_valid_storage_adapter(data_item, n_bytes, False)
-        storage_adapter.reserve_data(data_item, data_shape, data_dtype, data_descriptor)
+        with self.__storage_adapter_for_write(data_item, n_bytes) as storage_adapter:
+            storage_adapter.reserve_data(data_item, data_shape, data_dtype, data_descriptor)
 
     def __rewrite_data_item_properties(self, data_item: DataItem.DataItem) -> None:
         if not self.is_write_delayed(data_item):
@@ -1069,9 +1092,11 @@ class FileProjectStorageSystem(ProjectStorageSystem):
     def close(self) -> None:
         super().close()
         self.__idle_files.close()
+        StorageHandler.delete_unused_data_files()
 
     def close_released_files(self) -> None:
         self.__idle_files.close_idle_files()
+        StorageHandler.delete_unused_data_files()
 
     def normalize_project_data_path(self) -> None:
         # in order to be resilient to name changes, first make a list of folders in project_data_folders which
@@ -1170,20 +1195,24 @@ class FileProjectStorageSystem(ProjectStorageSystem):
     def _note_data_item_of_other_version(self, data_item_uuid: uuid.UUID) -> None:
         self.__other_version_data_item_uuids.add(data_item_uuid)
 
-    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, data_item_uuid: uuid.UUID | None = None) -> None:
+    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, data_item_uuid: uuid.UUID) -> None:
         file_path = pathlib.Path(storage_handler.reference)
         storage_handler.prepare_move()  # the handler closes its file.
-        if data_item_uuid is not None:
-            # the removal of a data item can be undone, so its file stays in place until the close deletes it.
-            self.__removed_file_paths[data_item_uuid] = file_path
-            data_files_logger.debug("data file of a removed data item: %s, data item %s", file_path, data_item_uuid)
-        else:
-            storage_handler.remove()
+        # the removal of a data item can be undone, so its file stays in place until the close deletes it.
+        self.__removed_file_paths[data_item_uuid] = file_path
+        data_files_logger.debug("data file of a removed data item: %s, data item %s", file_path, data_item_uuid)
 
-    def _replace_storage_handler(self, storage_handler: StorageHandler.StorageHandler, storage_handler_attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandler:
-        new_storage_handler = self._make_storage_handler(storage_handler_attributes)
-        self._remove_storage_handler(storage_handler)
-        return new_storage_handler
+    def _make_replacement_storage_handler(self, storage_handler: StorageHandler.StorageHandler, file_handler_factory: StorageHandler.StorageHandlerFactoryLike, storage_handler_attributes: StorageHandler.StorageHandlerAttributes, generation: int) -> StorageHandler.StorageHandler:
+        # the new file is named for the data item, unless another file has that path.
+        assert self.__project_data_path is not None
+        file_path = pathlib.Path(file_handler_factory.make_path(self.__project_data_path / self.__get_base_path(storage_handler_attributes)))
+        if file_path.exists():
+            file_path = StorageHandler.make_replacement_data_file_path(file_path, generation)
+        return file_handler_factory.make(file_path)
+
+    def _delete_unused_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, reason: str) -> None:
+        storage_handler.prepare_move()  # release the file, since the delete refuses a file which this process holds open.
+        StorageHandler.delete_unused_data_file(pathlib.Path(storage_handler.reference), reason=reason)
 
     def _restore_item(self, data_item_uuid: uuid.UUID) -> typing.Optional[PersistentDictType]:
         # an undo reads the removed data item back from its data file.
@@ -1514,9 +1543,6 @@ class MemoryStorageHandler(StorageHandler.StorageHandler):
     def prepare_move(self) -> None:
         pass
 
-    def remove(self) -> None:
-        pass
-
 
 class MemoryStorageHandlerFactory(StorageHandler.StorageHandlerFactoryLike):
 
@@ -1576,23 +1602,24 @@ class MemoryProjectStorageSystem(ProjectStorageSystem):
             storage_handlers.append(MemoryStorageHandler(key, self.__data_properties_map, self.__data_map, self._test_data_read_event))
         return storage_handlers
 
-    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, data_item_uuid: uuid.UUID | None = None) -> None:
+    def _remove_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, data_item_uuid: uuid.UUID) -> None:
         storage_handler_reference = storage_handler.reference
         data = self.__data_map.pop(storage_handler_reference, None)
         properties = self.__data_properties_map.pop(storage_handler_reference)
-        if data_item_uuid is not None:
-            assert storage_handler_reference not in self.__trash_map
-            self.__trash_map[storage_handler_reference] = {"data": data, "properties": properties}
+        assert storage_handler_reference not in self.__trash_map
+        self.__trash_map[storage_handler_reference] = {"data": data, "properties": properties}
         storage_handler.close()
 
     def delete_removed_data_files(self, data_item_uuids: typing.AbstractSet[uuid.UUID]) -> typing.AbstractSet[uuid.UUID]:
         # the trash map keeps the removed data items, so that a test can restore one after a reload.
         return set()
 
-    def _replace_storage_handler(self, storage_handler: StorageHandler.StorageHandler, storage_handler_attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandler:
-        new_storage_handler = self._make_storage_handler(storage_handler_attributes)
-        # do not call _remove_storage_handler since everything has already been updated via side effects. sigh.
-        return new_storage_handler
+    def _make_replacement_storage_handler(self, storage_handler: StorageHandler.StorageHandler, file_handler_factory: StorageHandler.StorageHandlerFactoryLike, storage_handler_attributes: StorageHandler.StorageHandlerAttributes, generation: int) -> StorageHandler.StorageHandler:
+        return self._make_storage_handler(storage_handler_attributes)
+
+    def _delete_unused_storage_handler(self, storage_handler: StorageHandler.StorageHandler, *, reason: str) -> None:
+        # both handlers write the same entry, which the new handler has already updated.
+        pass
 
     def _restore_item(self, data_item_uuid: uuid.UUID) -> typing.Optional[PersistentDictType]:
         data_item_uuid_str = str(data_item_uuid)

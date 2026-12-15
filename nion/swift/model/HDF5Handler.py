@@ -376,13 +376,6 @@ class HDF5Handler(StorageHandler.StorageHandler):
         finally:
             self.__lock.release()
 
-    def remove(self) -> None:
-        # the lock makes the delete wait for a read in progress on another thread.
-        with self.__lock:
-            self.__release_file()
-            if os.path.isfile(self.__file_path):
-                StorageHandler.delete_data_file(pathlib.Path(self.__file_path))
-
     # release the current file by closing it, under the holders of its data handle, who can no longer read it. the
     # handler continues with a new file entry at its path, opened when next used, so that the earlier file, if queued as
     # idle, no longer matches.

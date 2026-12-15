@@ -65,6 +65,10 @@ def end_leaks(test_case: unittest.TestCase) -> None:
     gc.collect()  # force garbage collection before checking counts
     # unfreeze before the checks, so that a failing check does not leave the earlier objects frozen.
     gc.unfreeze()
+    # empty the record of refused deletes before the checks, so that a failing check doesn't leave them to later tests.
+    unused_data_file_paths = set(StorageHandler._unused_data_file_paths)
+    StorageHandler._unused_data_file_paths.clear()
+    test_case.assertEqual(set(), unused_data_file_paths)
     test_case.assertEqual(0, Symbolic.BoundItemBase.count)
     test_case.assertEqual(0, Cache.ThumbnailCache.count)
     test_case.assertEqual(0, NDataHandler.NDataHandler.count)
