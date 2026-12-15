@@ -176,7 +176,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
         self.__file_path = str(file_path)
         self.__lock = threading.RLock()
         # the factory which made this handler. its idle files, if any, close the current file once nobody has used it
-        # for a while; without them, the handler keeps its current file open until it closes or gives it up.
+        # for a while; without them, the handler keeps its current file open until it closes or releases it.
         self.__factory = factory
         self.__file = HDF5FileEntry(pathlib.Path(self.__file_path))
         self.__dataset: typing.Any = None
@@ -199,7 +199,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
     def storage_handler_type(self) -> str:
         return "hdf5"
 
-    # called before the file is moved; give up the current file.
+    # called before the file is moved; release the current file.
     def prepare_move(self) -> None:
         with self.__lock:
             self.__release_file()
@@ -328,7 +328,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 data_handle = DataHandle.DataHandle(self.__dataset)
                 self.__data_handle_ref = weakref.ref(data_handle)
                 # when the last holder lets go, the file becomes idle. the finalizer queues this file entry, so it does
-                # nothing once the file is given up.
+                # nothing once the file is released.
                 if (idle_files := self.__factory.idle_files) is not None:
                     weakref.finalize(data_handle, idle_files.queue_idle, self, self.__file)
             return data_handle
@@ -371,7 +371,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
             if os.path.isfile(self.__file_path):
                 StorageHandler.delete_data_file(pathlib.Path(self.__file_path))
 
-    # give up the current file by closing it, under the holders of its data handle, who can no longer read it. the
+    # release the current file by closing it, under the holders of its data handle, who can no longer read it. the
     # handler continues with a new file entry at its path, opened when next used, so that the earlier file, if queued as
     # idle, no longer matches.
     def __release_file(self) -> None:
