@@ -259,7 +259,8 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 if self.__dataset is None:
                     self.__dataset = self.__file.fp["data"]
                 if self.__dataset.shape != data.shape or self.__dataset.dtype != data.dtype:
-                    # case 2
+                    # case 2. only a caller which uses the handler directly, without the storage, reaches this; the
+                    # storage writes such data into a new file.
                     json_properties = self.__dataset.attrs.get("properties", "")
                     self.__release_file()
                     StorageHandler.delete_data_file(pathlib.Path(self.__file_path), reason="data of another shape or dtype written")
@@ -285,7 +286,9 @@ class HDF5Handler(StorageHandler.StorageHandler):
         # reserve data of the given shape and dtype, filled with zeros
         with self.__lock:
             json_properties = None
-            # first read existing properties and then close existing data set and file.
+            # first read existing properties and then close existing data set and file. only a caller which uses the
+            # handler directly, without the storage, reserves into a file which has a dataset; the storage reserves into a
+            # new file.
             if "data" in self.__file.fp:
                 if self.__dataset is None:
                     self.__dataset = self.__file.fp["data"]
@@ -306,6 +309,18 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 data_files_logger.debug("data file created: %s, file type HDF5, shape %s, dtype %s", self.__file_path, data_shape, dtype)
                 data_files_logger.debug("data reserved: %s, file type HDF5, shape %s, dtype %s", self.__file_path, data_shape, dtype)
             self.__queue_if_idle()
+
+    def needs_new_file(self, data_shape: DataAndMetadata.ShapeType, data_dtype: numpy.typing.DTypeLike, *, is_reserve: bool) -> bool:
+        # a file which has a dataset needs a new file for a reserve, or for data of another shape or dtype. a file which
+        # doesn't exist yet, or has no dataset, doesn't.
+        with self.__lock:
+            # a write through the current dataset, as each partial update makes, finds it without a look at the file.
+            if self.__dataset is None:
+                if not os.path.exists(self.__file_path) or "data" not in self.__file.fp:
+                    return False
+                self.__dataset = self.__file.fp["data"]
+                self.__queue_if_idle()
+            return is_reserve or self.__dataset.shape != tuple(data_shape) or self.__dataset.dtype != numpy.dtype(data_dtype)
 
     def write_properties(self, properties: PersistentDictType, file_datetime: datetime.datetime) -> None:
         with self.__lock:

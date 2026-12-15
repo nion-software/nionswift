@@ -1452,7 +1452,7 @@ class TestStorageClass(unittest.TestCase):
 
     def test_hdf5_reserve_takes_partial_updates(self):
         stored = numpy.random.default_rng(43).random((3, 5, 7)).astype(numpy.float32)
-        # a reserve of the stored shape keeps the file's dataset, and one of a new shape makes a new dataset.
+        # a reserve makes a new file, of the stored shape or of a new shape, and partial updates go into it.
         for shape in ((3, 5, 7), (4, 6, 5)):
             frame = DataAndMetadata.new_data_and_metadata(numpy.full(shape[1:], 2.0, numpy.float32))
             data_metadata = DataAndMetadata.DataMetadata(data_shape_and_dtype=(shape, numpy.dtype(numpy.float32)), data_descriptor=DataAndMetadata.DataDescriptor(True, 0, 2))
@@ -1589,8 +1589,8 @@ class TestStorageClass(unittest.TestCase):
             with document_model.ref():
                 open_count = HDF5Handler.HDF5FileEntry._open_count
                 data_item = document_model.data_items[0]
-                # data of a new shape releases the file for a new one, which is queued as idle; its data is then held, as a
-                # display holds it.
+                # data of a new shape goes into a new file, which is queued as idle; its data is then held, as a display
+                # holds it.
                 data_item.set_data(replacement)
                 with data_item.data_ref():
                     document_model.close_released_files()
@@ -5073,6 +5073,70 @@ class TestStorageClass(unittest.TestCase):
                 file_path = pathlib.Path(data_item._test_get_file_path())
             with contextlib.closing(NDataHandler.NDataHandler(file_path)) as handler:
                 self.assertEqual(2, handler.read_properties()["generation"])
+
+    def test_reshape_from_own_hdf5_data(self):
+        item_data = numpy.random.default_rng(58).random((5, 7))
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(item_data))
+            # after a reload, the data item reads its data from its file.
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = document_model.data_items[0]
+                data_item.set_data(data_item.data.astype(numpy.float32))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertTrue(numpy.array_equal(item_data.astype(numpy.float32), document_model.data_items[0].data))
+
+    def test_failed_reshape_keeps_old_file(self):
+        # data whose read fails, as data on a drive which goes away does.
+        class FailingData:
+            shape = (6, 9)
+            dtype = numpy.dtype(numpy.float64)
+            ndim = 2
+
+            def __array__(self, dtype: numpy.typing.DTypeLike | None = None, copy: bool | None = None) -> numpy.typing.NDArray[typing.Any]:
+                raise OSError("read failed")
+
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((4, 4)))
+                document_model.append_data_item(data_item)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                with self.assertRaises(OSError):
+                    data_item.set_data(typing.cast(numpy.typing.NDArray[typing.Any], FailingData()))
+                self.assertEqual([file_path], list(file_path.parent.iterdir()))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertTrue(numpy.array_equal(numpy.ones((4, 4)), document_model.data_items[0].data))
+
+    def test_reserve_beside_held_file(self):
+        stored = numpy.random.default_rng(62).random((3, 5, 7)).astype(numpy.float32)
+        frame = DataAndMetadata.new_data_and_metadata(numpy.full((5, 7), 2.0, numpy.float32))
+        data_metadata = DataAndMetadata.DataMetadata(data_shape_and_dtype=((3, 5, 7), numpy.dtype(numpy.float32)), data_descriptor=DataAndMetadata.DataDescriptor(True, 0, 2))
+        expected = numpy.zeros((3, 5, 7), numpy.float32)
+        expected[0] = 2.0
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(stored)
+                document_model.append_data_item(data_item)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                # another reader in this process holds the file, as a read on another thread does when an acquisition starts.
+                StorageHandler.note_data_file_opened(file_path)
+                try:
+                    data_item.reserve_data(data_shape=(3, 5, 7), data_dtype=numpy.dtype(numpy.float32), data_descriptor=DataAndMetadata.DataDescriptor(True, 0, 2))
+                    data_item.set_data_and_metadata_partial(data_metadata, frame, (slice(None), slice(None)), (slice(0, 1), slice(None), slice(None)))
+                finally:
+                    StorageHandler.note_data_file_closed(file_path)
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertTrue(numpy.array_equal(expected, document_model.data_items[0].data))
 
     def test_close_released_files_retries_delete(self):
         large_data = numpy.random.default_rng(59).random((20, 20))

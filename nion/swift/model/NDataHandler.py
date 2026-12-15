@@ -457,6 +457,10 @@ class NDataHandler(StorageHandler.StorageHandler):
         timestamp = calendar.timegm(file_datetime.timetuple()) - tz_minutes * 60
         os.utime(absolute_file_path, (time.time(), timestamp))
 
+    def needs_new_file(self, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, *, is_reserve: bool) -> bool:
+        # each write rewrites an ndata file whole.
+        return False
+
     def write_properties(self, properties: PersistentDictType, file_datetime: datetime.datetime) -> None:
         """
             Write properties to the ndata file specified by reference.
