@@ -1111,7 +1111,7 @@ class DocumentController(Window.Window):
         return task_context_manager
 
     def open_preferences(self) -> None:
-        if not self.is_dialog_type_open(PreferencesDialog.PreferencesDialog) and self.app:
+        if self.app and not self.app.is_dialog_type_open(PreferencesDialog.PreferencesDialog):
             preferences_dialog = PreferencesDialog.PreferencesDialog(self.ui, self.app)
             preferences_dialog.show()
 
