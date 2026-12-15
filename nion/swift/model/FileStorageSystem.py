@@ -867,10 +867,10 @@ class ProjectStorageSystem(PersistentStorageSystem):
         return combined_properties, reader_error_list
 
     def __choose_reader_info(self, data_item_uuid: uuid.UUID, reader_infos: typing.Sequence[ReaderInfo]) -> ReaderInfo:
-        # choose the file with the newest modified time. on a tie, prefer the file named for the data item, then the
-        # lexically first path.
+        # choose the file of the highest generation, then the newest modified time. on a tie, prefer the file named for
+        # the data item, then the lexically first path.
         reader_infos_by_path = sorted(reader_infos, key=lambda reader_info: reader_info.identifier)
-        return max(reader_infos_by_path, key=lambda reader_info: (_get_modified_datetime(reader_info.properties), self._is_storage_handler_named_for_data_item(reader_info.storage_handler, data_item_uuid)))
+        return max(reader_infos_by_path, key=lambda reader_info: (StorageHandler.get_data_file_generation(reader_info.properties), _get_modified_datetime(reader_info.properties), self._is_storage_handler_named_for_data_item(reader_info.storage_handler, data_item_uuid)))
 
     # override
     def _write_item_properties(self, item: typing.Optional[Persistence.PersistentObject]) -> None:
