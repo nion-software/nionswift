@@ -4973,6 +4973,126 @@ class TestStorageClass(unittest.TestCase):
                 self.assertEqual(1, len(document_model.data_items))
             self.assertTrue(other_file_path.exists())
 
+    def test_close_retries_refused_delete(self):
+        large_data = numpy.random.default_rng(56).random((20, 20))
+        # a large format size of 1000 bytes stores the 4x4 data in ndata and the 20x20 data in HDF5.
+        with create_temp_profile_context(large_format_size=1000) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((4, 4)))
+                document_model.append_data_item(data_item)
+                ndata_file_path = pathlib.Path(data_item._test_get_file_path())
+                # another reader in this process holds the ndata file, so its delete is refused and retried later.
+                StorageHandler.note_data_file_opened(ndata_file_path)
+                try:
+                    data_item.set_data(large_data)
+                finally:
+                    StorageHandler.note_data_file_closed(ndata_file_path)
+                hdf5_file_path = pathlib.Path(data_item._test_get_file_path())
+            self.assertEqual({hdf5_file_path}, set(ndata_file_path.parent.iterdir()))
+
+    def test_failed_type_change_keeps_old_file(self):
+        # data whose read fails, as data on a drive which goes away does.
+        class FailingData:
+            shape = (20, 20)
+            dtype = numpy.dtype(numpy.float64)
+            ndim = 2
+
+            def __array__(self, dtype: numpy.typing.DTypeLike | None = None, copy: bool | None = None) -> numpy.typing.NDArray[typing.Any]:
+                raise OSError("read failed")
+
+        # a large format size of 1000 bytes stores the 4x4 data in ndata and the 20x20 data in HDF5.
+        with create_temp_profile_context(large_format_size=1000) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((4, 4)))
+                document_model.append_data_item(data_item)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                with self.assertRaises(OSError):
+                    data_item.set_data(typing.cast(numpy.typing.NDArray[typing.Any], FailingData()))
+                self.assertEqual([file_path], list(file_path.parent.iterdir()))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertTrue(numpy.array_equal(numpy.ones((4, 4)), document_model.data_items[0].data))
+
+    def test_storage_type_change_beside_held_file(self):
+        rng = numpy.random.default_rng(57)
+        first_large_data = rng.random((20, 20))
+        second_large_data = rng.random((20, 20))
+        # a large format size of 1000 bytes stores the 4x4 data in ndata and the 20x20 data in HDF5.
+        with create_temp_profile_context(large_format_size=1000) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((4, 4)))
+                document_model.append_data_item(data_item)
+                data_item.set_data(first_large_data)
+                hdf5_file_path = pathlib.Path(data_item._test_get_file_path())
+                # another reader in this process holds the first HDF5 file, so it stays while the data goes back to
+                # ndata and then to HDF5 again.
+                StorageHandler.note_data_file_opened(hdf5_file_path)
+                try:
+                    data_item.set_data(numpy.ones((4, 4)))
+                    data_item.set_data(second_large_data)
+                finally:
+                    StorageHandler.note_data_file_closed(hdf5_file_path)
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertTrue(numpy.array_equal(second_large_data, document_model.data_items[0].data))
+
+    def test_generation_increases_after_reload(self):
+        large_data = numpy.random.default_rng(60).random((20, 20))
+        # a large format size of 1000 bytes stores the 4x4 data in ndata and the 20x20 data in HDF5.
+        with create_temp_profile_context(large_format_size=1000) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((4, 4)))
+                document_model.append_data_item(data_item)
+                data_item.set_data(large_data)
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = document_model.data_items[0]
+                data_item.set_data(numpy.ones((4, 4)))
+                file_path = pathlib.Path(data_item._test_get_file_path())
+            with contextlib.closing(NDataHandler.NDataHandler(file_path)) as handler:
+                self.assertEqual(2, handler.read_properties()["generation"])
+
+    def test_undo_remove_keeps_generation(self):
+        large_data = numpy.random.default_rng(61).random((20, 20))
+        # a large format size of 1000 bytes stores the 4x4 data in ndata and the 20x20 data in HDF5.
+        with create_temp_profile_context(large_format_size=1000) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((4, 4)))
+                document_model.append_data_item(data_item)
+                data_item.set_data(large_data)
+                undelete_log = document_model.remove_data_item_with_log(data_item)
+                document_model.undelete_all(undelete_log)
+                undelete_log.close()
+                data_item = document_model.data_items[0]
+                data_item.set_data(numpy.ones((4, 4)))
+                file_path = pathlib.Path(data_item._test_get_file_path())
+            with contextlib.closing(NDataHandler.NDataHandler(file_path)) as handler:
+                self.assertEqual(2, handler.read_properties()["generation"])
+
+    def test_close_released_files_retries_delete(self):
+        large_data = numpy.random.default_rng(59).random((20, 20))
+        # a large format size of 1000 bytes stores the 4x4 data in ndata and the 20x20 data in HDF5.
+        with create_temp_profile_context(large_format_size=1000) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((4, 4)))
+                document_model.append_data_item(data_item)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+                # another reader in this process holds the file, so its delete is refused, and so is the first retry.
+                StorageHandler.note_data_file_opened(file_path)
+                try:
+                    data_item.set_data(large_data)
+                    document_model.close_released_files()
+                finally:
+                    StorageHandler.note_data_file_closed(file_path)
+                document_model.close_released_files()
+                self.assertFalse(file_path.exists())
+
     def test_restoring_data_item_after_loading_two_files_for_it_does_not_restore_other_file(self):
         item_data = numpy.random.default_rng(55).random((5, 6, 7)).astype(numpy.float32)
         copy_data = item_data + 100.0

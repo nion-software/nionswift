@@ -515,13 +515,6 @@ class NDataHandler(StorageHandler.StorageHandler):
                 local_files, dir_files, eocd = parse_zip(fp)
                 return read_data(fp, local_files, dir_files, b"data.npy")
 
-    def remove(self) -> None:
-        # the lock makes the delete wait for a read in progress on another thread.
-        with self.__lock:
-            absolute_file_path = self.__file_path
-            if os.path.isfile(absolute_file_path):
-                StorageHandler.delete_data_file(pathlib.Path(absolute_file_path))
-
 
 class NDataHandlerFactory(StorageHandler.StorageHandlerFactoryLike):
 
