@@ -69,7 +69,10 @@ class StorageHandler(typing.Protocol):
         raise NotImplementedError()
 
     def read_properties(self) -> PersistentDictType:
-        """Read and return the persistent properties from storage."""
+        """Read and return the persistent properties from storage.
+
+        Raises IncompleteDataFileError if the file holds the incomplete mark, as an unfinished write leaves it.
+        """
         ...
 
     def read_data(self) -> StoredData | None:
@@ -255,6 +258,23 @@ def get_data_file_generation(properties: typing.Mapping[str, typing.Any]) -> int
     # typing.Any, since the properties are read from JSON.
     generation = properties.get("generation", 0)
     return generation if isinstance(generation, int) and generation > 0 else 0
+
+
+class IncompleteDataFileError(Exception):
+    """Raised when a data file holds the incomplete mark in place of its data item's properties, as an unfinished write leaves it."""
+
+
+def make_incomplete_data_file_properties() -> dict[str, typing.Any]:
+    """Return the properties which mark a new data file incomplete, until its data item's properties replace them."""
+    # typing.Any, since the properties are written as JSON. a dict, since the handlers write it.
+    return {"incomplete": True}
+
+
+def check_data_file_properties(properties: typing.Mapping[str, typing.Any], file_path: str) -> None:
+    """Raise IncompleteDataFileError if the properties read from the data file at file_path are the incomplete mark."""
+    # typing.Any, since the properties are read from JSON.
+    if properties.get("incomplete") is True:
+        raise IncompleteDataFileError(file_path)
 
 
 def delete_data_file(file_path: pathlib.Path, *, reason: str | None = None) -> None:

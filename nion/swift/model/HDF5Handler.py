@@ -253,6 +253,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 # case 1
                 chunks = get_write_chunk_shape_for_data(data.shape, data.dtype, data_descriptor)
                 self.__dataset = self.__file.fp.require_dataset("data", shape=data.shape, dtype=data.dtype, chunks=chunks)
+                self.__mark_incomplete()
                 data_files_logger.debug("data file created: %s, file type HDF5, shape %s, dtype %s", self.__file_path, data.shape, data.dtype)
             else:
                 if self.__dataset is None:
@@ -264,6 +265,7 @@ class HDF5Handler(StorageHandler.StorageHandler):
                     StorageHandler.delete_data_file(pathlib.Path(self.__file_path), reason="data of another shape or dtype written")
                     chunks = get_write_chunk_shape_for_data(data.shape, data.dtype, data_descriptor)
                     self.__dataset = self.__file.fp.require_dataset("data", shape=data.shape, dtype=data.dtype, chunks=chunks)
+                    self.__mark_incomplete()
                     data_files_logger.debug("data file created: %s, file type HDF5, shape %s, dtype %s", self.__file_path, data.shape, data.dtype)
             # a data item writes back the current dataset's own handle after a partial update, which already wrote the
             # data into the file through it. this is on the path of each partial update, so it adds no more than the
@@ -296,6 +298,8 @@ class HDF5Handler(StorageHandler.StorageHandler):
             self.__dataset = self.__file.fp.require_dataset("data", shape=data_shape, dtype=data_dtype, fillvalue=0, chunks=chunks)
             if json_properties is not None:
                 self.__dataset.attrs["properties"] = json_properties
+            else:
+                self.__mark_incomplete()
             self.__file.fp.flush()
             if data_files_logger.isEnabledFor(logging.DEBUG):
                 dtype = numpy.dtype(data_dtype)
@@ -315,7 +319,9 @@ class HDF5Handler(StorageHandler.StorageHandler):
             self.__ensure_dataset()
             json_properties = self.__dataset.attrs.get("properties", "")
             self.__queue_if_idle()
-            return typing.cast(PersistentDictType, json.loads(json_properties))
+            properties = typing.cast(PersistentDictType, json.loads(json_properties))
+            StorageHandler.check_data_file_properties(properties, self.__file_path)
+            return properties
 
     def read_data(self) -> DataHandle.DataHandle | None:
         with self.__lock:
@@ -332,6 +338,12 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 if (idle_files := self.__factory.idle_files) is not None:
                     weakref.finalize(data_handle, idle_files.queue_idle, self, self.__file)
             return data_handle
+
+    # mark the new dataset incomplete until properties replace the mark. the flush puts the mark in the file before the
+    # data, so that a crash during the data write leaves a file which the load recognizes. called under the lock.
+    def __mark_incomplete(self) -> None:
+        self.__dataset.attrs["properties"] = json.dumps(StorageHandler.make_incomplete_data_file_properties())
+        self.__file.fp.flush()
 
     # return the data handle which read_data returns for the current dataset, or None once nobody holds it.
     def __get_data_handle(self) -> DataHandle.DataHandle | None:

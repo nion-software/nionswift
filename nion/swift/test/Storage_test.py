@@ -4937,6 +4937,42 @@ class TestStorageClass(unittest.TestCase):
                 self.assertTrue(numpy.array_equal(numpy.zeros((5, 7)), document_model.data_items[0].data))
             self.assertFalse(file_path.exists())
 
+    def test_load_deletes_file_of_interrupted_write(self):
+        # a file of the other type which an interrupted write left marked incomplete. a large format size of 0 stores
+        # the data in HDF5, and one of 1000 bytes stores it in ndata.
+        leftover_factories: tuple[tuple[int, StorageHandler.StorageHandlerFactoryLike], ...] = ((0, NDataHandler.NDataHandlerFactory()), (1000, HDF5Handler.HDF5HandlerFactory()))
+        for large_format_size, leftover_factory in leftover_factories:
+            with self.subTest(extension=leftover_factory.get_extension()):
+                with create_temp_profile_context(large_format_size=large_format_size) as profile_context:
+                    document_model = profile_context.create_document_model(auto_close=False)
+                    with document_model.ref():
+                        data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                        document_model.append_data_item(data_item)
+                        file_path = pathlib.Path(data_item._test_get_file_path())
+                    leftover_file_path = file_path.with_suffix(leftover_factory.get_extension())
+                    with contextlib.closing(leftover_factory.make(leftover_file_path)) as leftover_handler:
+                        leftover_handler.write_data(numpy.zeros((5, 7)), DataAndMetadata.DataDescriptor(False, 0, 2), datetime.datetime.now())
+                    document_model = profile_context.create_document_model(auto_close=False)
+                    with document_model.ref():
+                        self.assertTrue(numpy.array_equal(numpy.ones((5, 7)), document_model.data_items[0].data))
+                    self.assertFalse(leftover_file_path.exists())
+
+    def test_load_keeps_hdf5_file_of_another_program(self):
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+            # an HDF5 file which another program wrote into the data folder.
+            other_file_path = file_path.with_name("other.h5")
+            with h5py.File(other_file_path, "w") as f:
+                f.create_dataset("values", data=numpy.zeros((3,)))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertEqual(1, len(document_model.data_items))
+            self.assertTrue(other_file_path.exists())
+
     def test_restoring_data_item_after_loading_two_files_for_it_does_not_restore_other_file(self):
         item_data = numpy.random.default_rng(55).random((5, 6, 7)).astype(numpy.float32)
         copy_data = item_data + 100.0
