@@ -1005,16 +1005,18 @@ class ProjectStorageSystem(PersistentStorageSystem):
         return storage_adapter.load_data(data_item)
 
     @contextlib.contextmanager
-    def __storage_adapter_for_write(self, data_item: DataItem.DataItem, n_bytes: int) -> typing.Iterator[DataItemStorageAdapter]:
-        # give the storage adapter for a write of data of n_bytes: the data item's adapter, or a new one of the next
-        # generation if the data needs another storage type. after the write to a new adapter, write the properties,
-        # switch the data item to it, and delete the old file.
+    def __storage_adapter_for_write(self, data_item: DataItem.DataItem, n_bytes: int, data_shape_and_dtype: tuple[typing.Tuple[int, ...], numpy.typing.DTypeLike] | None, *, is_reserve: bool) -> typing.Iterator[DataItemStorageAdapter]:
+        # give the storage adapter for a write of data of n_bytes, of the shape and dtype if any, or for a reserve: the
+        # data item's adapter, or a new one of the next generation if the data needs another storage type, or the handler
+        # needs a new file for the write. after the write to a new adapter, write the properties, switch the data item to
+        # it, and delete the old file.
         storage_adapter = self.__storage_adapter_map.get(data_item.uuid)
         assert storage_adapter
         storage_handler = storage_adapter.storage_handler
         storage_handler_attributes = make_storage_handler_attributes(data_item, n_bytes)
         file_handler_factory = self._get_storage_handler_factory(storage_handler_attributes)
-        if file_handler_factory.get_storage_handler_type() == storage_handler.storage_handler_type:
+        needs_new_file = data_shape_and_dtype is not None and storage_handler.needs_new_file(*data_shape_and_dtype, is_reserve=is_reserve)
+        if file_handler_factory.get_storage_handler_type() == storage_handler.storage_handler_type and not needs_new_file:
             yield storage_adapter
             return
         generation = storage_adapter.generation + 1
@@ -1038,12 +1040,13 @@ class ProjectStorageSystem(PersistentStorageSystem):
     def __write_data_item_data(self, data_item: DataItem.DataItem, data: StorageHandler.StoredData | None) -> None:
         if not self.is_write_delayed(data_item):
             n_bytes = typing.cast(int, numpy.prod(data.shape, dtype=numpy.int64)) * numpy.dtype(data.dtype).itemsize if data is not None else 0
-            with self.__storage_adapter_for_write(data_item, n_bytes) as storage_adapter:
+            data_shape_and_dtype = (data.shape, data.dtype) if data is not None else None
+            with self.__storage_adapter_for_write(data_item, n_bytes, data_shape_and_dtype, is_reserve=False) as storage_adapter:
                 storage_adapter.update_data(data_item, data, data_item.data_descriptor)
 
     def __reserve_data_item_data(self, data_item: DataItem.DataItem, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, data_descriptor: DataAndMetadata.DataDescriptor) -> None:
         n_bytes = typing.cast(int, numpy.prod(data_shape, dtype=numpy.int64)) * numpy.dtype(data_dtype).itemsize
-        with self.__storage_adapter_for_write(data_item, n_bytes) as storage_adapter:
+        with self.__storage_adapter_for_write(data_item, n_bytes, (data_shape, data_dtype), is_reserve=True) as storage_adapter:
             storage_adapter.reserve_data(data_item, data_shape, data_dtype, data_descriptor)
 
     def __rewrite_data_item_properties(self, data_item: DataItem.DataItem) -> None:
@@ -1203,7 +1206,10 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         data_files_logger.debug("data file of a removed data item: %s, data item %s", file_path, data_item_uuid)
 
     def _make_replacement_storage_handler(self, storage_handler: StorageHandler.StorageHandler, file_handler_factory: StorageHandler.StorageHandlerFactoryLike, storage_handler_attributes: StorageHandler.StorageHandlerAttributes, generation: int) -> StorageHandler.StorageHandler:
-        # the new file is named for the data item, unless another file has that path.
+        # a new file of the same type goes beside the old file, with the generation as a suffix. a new file of another
+        # type is named for the data item, unless another file has that path.
+        if file_handler_factory.get_storage_handler_type() == storage_handler.storage_handler_type:
+            return file_handler_factory.make(StorageHandler.make_replacement_data_file_path(pathlib.Path(storage_handler.reference), generation))
         assert self.__project_data_path is not None
         file_path = pathlib.Path(file_handler_factory.make_path(self.__project_data_path / self.__get_base_path(storage_handler_attributes)))
         if file_path.exists():
@@ -1542,6 +1548,9 @@ class MemoryStorageHandler(StorageHandler.StorageHandler):
 
     def prepare_move(self) -> None:
         pass
+
+    def needs_new_file(self, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, *, is_reserve: bool) -> bool:
+        return False
 
 
 class MemoryStorageHandlerFactory(StorageHandler.StorageHandlerFactoryLike):

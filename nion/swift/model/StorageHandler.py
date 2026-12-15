@@ -93,6 +93,13 @@ class StorageHandler(typing.Protocol):
         """Reserve space for data in storage with the given shape, dtype, descriptor, and file datetime."""
         ...
 
+    def needs_new_file(self, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, *, is_reserve: bool) -> bool:
+        """Return whether a write of data of the given shape and dtype, or a reserve of it, needs a new file.
+
+        The storage then writes the data into a new file, which replaces the handler's file.
+        """
+        ...
+
     def prepare_move(self) -> None:
         """Close the file of the underlying storage, if the handler keeps it open.
 
