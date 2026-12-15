@@ -715,6 +715,9 @@ class ProjectStorageSystem(PersistentStorageSystem):
     @abc.abstractmethod
     def _delete_duplicate_storage_handler(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> None: ...
 
+    @abc.abstractmethod
+    def _delete_incomplete_storage_handler(self, storage_handler: StorageHandler.StorageHandler) -> None: ...
+
     # for migration
 
     @abc.abstractmethod
@@ -796,6 +799,10 @@ class ProjectStorageSystem(PersistentStorageSystem):
                 reader_info = ReaderInfo(combined_properties, [False], storage_handler, storage_handler.reference)
                 reader_info_list.append(reader_info)
                 data_item_uuids[reader_info] = data_item_uuid
+            except StorageHandler.IncompleteDataFileError:
+                # a file marked incomplete holds no saved data, and no version of nionswift loads it.
+                storage_handler.close()
+                self._delete_incomplete_storage_handler(storage_handler)
             except Exception as e:
                 # a file which cannot be read is closed and left in place.
                 storage_handler.close()
@@ -1236,17 +1243,23 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         return pathlib.Path(storage_handler.reference).stem == self.__get_data_file_stem(data_item_uuid)
 
     def _delete_duplicate_storage_handler(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> None:
-        # delete the closed file. a file which cannot be deleted stays in place; the next load chooses the same file over
-        # it again.
-        file_path = pathlib.Path(storage_handler.reference)
+        # a file which cannot be deleted stays in place; the next load chooses the same file over it again.
+        self.__delete_data_file_at_load(pathlib.Path(storage_handler.reference), reason=f"another file of data item {data_item_uuid} chosen")
+
+    def _delete_incomplete_storage_handler(self, storage_handler: StorageHandler.StorageHandler) -> None:
+        # a file which cannot be deleted stays in place for the next load.
+        self.__delete_data_file_at_load(pathlib.Path(storage_handler.reference), reason="incomplete")
+
+    # delete a data file which the load closed, and report a refused delete on the loader log.
+    def __delete_data_file_at_load(self, file_path: pathlib.Path, *, reason: str) -> None:
         try:
-            StorageHandler.delete_data_file(file_path, reason=f"another file of data item {data_item_uuid} chosen, at load")
+            StorageHandler.delete_data_file(file_path, reason=f"{reason}, at load")
         except FileNotFoundError:
             # a file which vanished since the scan is already gone, as the delete intends.
-            data_files_logger.debug("data file already gone: %s, reason another file of data item %s chosen, at load", file_path, data_item_uuid)
+            data_files_logger.debug("data file already gone: %s, reason %s, at load", file_path, reason)
         except OSError as e:
             logging.getLogger("loader").warning(f"Unable to delete data file {file_path} ({e}).")
-            data_files_logger.debug("duplicate data file delete at load refused: %s, data item %s, error %s", file_path, data_item_uuid, e)
+            data_files_logger.debug("data file delete at load refused: %s, reason %s, error %s", file_path, reason, e)
 
     def _migrate_data_item(self, reader_info: ReaderInfo, index: int, count: int) -> typing.Optional[ReaderInfo]:
         storage_handler = reader_info.storage_handler
@@ -1600,6 +1613,10 @@ class MemoryProjectStorageSystem(ProjectStorageSystem):
 
     def _delete_duplicate_storage_handler(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> None:
         # memory storage keeps the duplicate entry; each load chooses the same entry over it.
+        pass
+
+    def _delete_incomplete_storage_handler(self, storage_handler: StorageHandler.StorageHandler) -> None:
+        # memory storage writes no incomplete entries.
         pass
 
     def _migrate_data_item(self, reader_info: ReaderInfo, index: int, count: int) -> typing.Optional[ReaderInfo]:

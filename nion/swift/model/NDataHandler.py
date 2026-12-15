@@ -446,7 +446,8 @@ class NDataHandler(StorageHandler.StorageHandler):
         absolute_file_path = self.__file_path
         make_directory_if_needed(os.path.dirname(absolute_file_path))
         exists = os.path.exists(absolute_file_path)
-        properties = self.read_properties() if exists else dict()
+        # mark a new file incomplete until properties replace the mark. an existing file keeps its properties, or its mark.
+        properties = self.__read_properties() if exists else StorageHandler.make_incomplete_data_file_properties()
         if properties is not None:
             write_zip(absolute_file_path, data, properties)
             if not exists:
@@ -490,11 +491,15 @@ class NDataHandler(StorageHandler.StorageHandler):
             :return: a tuple of the item_uuid and a dict of the properties
         """
         with self.__lock:
-            absolute_file_path = self.__file_path
-            with open(absolute_file_path, "rb") as fp:
-                local_files, dir_files, eocd = parse_zip(fp)
-                properties = read_json(fp, local_files, dir_files, b"metadata.json")
+            properties = self.__read_properties()
+            StorageHandler.check_data_file_properties(properties, self.__file_path)
             return properties
+
+    # read the properties, or the incomplete mark, from the file. under the lock.
+    def __read_properties(self) -> PersistentDictType:
+        with open(self.__file_path, "rb") as fp:
+            local_files, dir_files, eocd = parse_zip(fp)
+            return read_json(fp, local_files, dir_files, b"metadata.json")
 
     def read_data(self) -> typing.Optional[_NDArray]:
         """
