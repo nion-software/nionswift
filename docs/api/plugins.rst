@@ -183,3 +183,210 @@ A list of items that make a well defined plug-in package.
 - Clean install/uninstall with pip
 - Avoid committing large files to GitHub projects (use Git LFS instead).
 - Load local resources using ``pkgutil.get_data`` or using ``importlib.resources``.
+
+Plugin Loading Troubleshooting
+=========================================
+
+Most plugin loading issues are actually packaging or discovery problems. Work through these checks in order.
+
+1. Check the Output panel at startup
+------------------------------------
+
+When Nion Swift launches, it lists every plugin it detects in the **Output** panel (**Window > Output**). Each detected plugin is reported as either loaded or not loaded:
+
+::
+
+    Plug-in 'nionswift_plugin.my_plugin' loaded (C:\...\site-packages\nionswift_plugin\my_plugin) (0s).
+    Plug-in 'nionswift_plugin.other_plugin' NOT loaded (C:\...\site-packages\nionswift_plugin\other_plugin).
+
+Interpretation:
+
+* **Loaded** - Swift found and imported the plugin. If it still doesn't behave as expected, skip ahead to checking the Extension class (step 5).
+* **NOT loaded** - Swift found the plugin but importing it raised an exception. The traceback is printed in the Output panel immediately after the ``NOT loaded`` line and usually identifies the problem directly.
+* **NOT loaded (requirements)** - Swift found the plugin but its declared requirements could not be satisfied.
+* **Not listed at all** - Swift never detected the plugin. This is almost always a packaging, installation, or environment problem; continue with the checks below.
+
+2. Can Swift import the plugin?
+--------------------------------
+
+Open the **Python Console** inside Nion Swift and run:
+
+::
+
+    import nionswift_plugin.my_plugin
+
+If this fails, Swift cannot load the plugin.
+
+Common causes:
+
+* Package not installed into the Python environment used by Swift.
+* ``pyproject.toml`` not including the plugin package.
+* Incorrect namespace package layout.
+
+You can also check which Python environment Swift is using:
+
+::
+
+    import sys
+    print(sys.executable)
+
+This is particularly useful if ``pip install`` was run from a different Python environment.
+
+.. note::
+
+    For bundled or zip-install versions of Nion Swift, ``sys.executable`` may return the
+    Nion Swift executable rather than the bundled ``python.exe``. In this case, remember
+    that packages still need to be installed into the Python environment shipped alongside
+    Swift, not necessarily the Python interpreter reported by ``sys.executable``.
+
+    ::
+
+**Rule of thumb:** If the import fails in the Swift Python Console, the issue is almost certainly packaging, installation, or package discovery rather than Swift plugin loading itself.
+
+3. Check your package discovery configuration
+---------------------------------------------
+
+A common failure mode is that ``pip install`` succeeds, but the plugin package is never included in the installation.
+
+Typical configuration:
+
+::
+
+    [tool.setuptools.packages.find]
+    include = ["nionswift_plugin*"]
+
+or:
+
+::
+
+    [tool.setuptools.packages.find]
+    include = [
+        "nionswift_plugin",
+        "nionswift_plugin.*"
+    ]
+
+If ``nionswift_plugin.my_plugin`` is not included in package discovery, Swift will never see it.
+
+4. Check for an extra __init__.py
+---------------------------------
+
+**Incorrect:**
+
+::
+
+    nionswift_plugin/
+        __init__.py
+        my_plugin/
+
+``nionswift_plugin`` is intended to be a PEP 420 namespace package and **must not** contain an ``__init__.py``.
+
+**Correct:**
+
+::
+
+    nionswift_plugin/
+        my_plugin/
+            __init__.py
+
+The plugin package should have an ``__init__.py``; the namespace root should not.
+
+To check for a spurious ``__init__.py``, run the following in the Swift **Python Console**:
+
+::
+
+    import nionswift_plugin
+    print(nionswift_plugin.__file__)
+    print(list(nionswift_plugin.__path__))
+
+If ``nionswift_plugin`` is a correct namespace package, ``__file__`` is ``None`` and ``__path__`` lists every
+``nionswift_plugin`` directory across all installed plugins.
+
+If ``__file__`` returns a path, some package has installed a ``nionswift_plugin/__init__.py``, and the path shows
+which one. In this case ``nionswift_plugin`` is a regular package and ``__path__`` contains only that one directory.
+Plugins installed in any other location will not be found, including plugins that are otherwise packaged correctly.
+
+5. Check the Extension class
+----------------------------
+
+Swift looks for a class whose name ends with ``Extension`` and which contains an ``extension_id``.
+
+::
+
+    class MyPluginExtension:
+        extension_id = "my.company.plugin"
+
+        def __init__(self, api_broker):
+            pass
+
+Common mistakes:
+
+::
+
+    class MyPlugin:
+        pass
+
+or:
+
+::
+
+    class MyPluginExtension:
+        pass
+
+The first does not end with ``Extension``. The second is missing ``extension_id``.
+
+6. Add startup logging
+----------------------
+
+Add a log message to verify Swift is instantiating your extension:
+
+::
+
+    import logging
+
+    class MyPluginExtension:
+        extension_id = "my.company.plugin"
+
+        def __init__(self, api_broker):
+            logging.info("MyPlugin loaded")
+
+Interpretation:
+
++-----------------------------+----------------------------------------+
+| Result                      | Likely Cause                           |
++=============================+========================================+
+| Import fails                | Packaging problem                      |
++-----------------------------+----------------------------------------+
+| Import works, no log output | Swift discovery/configuration problem  |
++-----------------------------+----------------------------------------+
+| Log appears                 | Bug inside plugin code                 |
++-----------------------------+----------------------------------------+
+
+7. Verify the correct Python environment
+----------------------------------------
+
+Check the Python executable used by Swift:
+
+::
+
+    import sys
+    print(sys.executable)
+
+Compare it with the environment into which the plugin was installed.
+
+If they differ, you likely installed the plugin into the wrong environment.
+
+Quick Checklist
+---------------
+
+* ``pip install -e .`` succeeds
+* The plugin is listed as ``loaded`` in the Output panel at Swift startup
+* ``import nionswift_plugin.my_plugin`` succeeds from the Swift Python Console
+* ``nionswift_plugin/__init__.py`` does **not** exist (``nionswift_plugin.__file__`` is ``None``)
+* ``nionswift_plugin/my_plugin/__init__.py`` exists
+* ``pyproject.toml`` includes ``nionswift_plugin*`` package discovery
+* Extension class name ends with ``Extension``
+* ``extension_id`` is defined
+* Startup logging confirms the extension is instantiated
+* Swift and the installation environment are the same Python environment
+
+**Rule of thumb:** If Swift cannot import the plugin, fix packaging first. If Swift can import it but startup logging never appears, investigate Swift plugin discovery. If startup logging appears, the problem is almost certainly inside the plugin itself.
