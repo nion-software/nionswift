@@ -1663,6 +1663,77 @@ class TestStorageClass(unittest.TestCase):
             with document_model.ref():
                 self.assertTrue(numpy.array_equal(stored.astype(numpy.float16), document_model.data_items[1].data))
 
+    def test_set_in_transaction_copies_other_items_data(self):
+        stored = numpy.random.default_rng(69).random((3, 5, 7)).astype(numpy.float32)
+        replacement = numpy.full((3, 5, 7), 2.0, numpy.float32)
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(stored))
+                document_model.append_data_item(DataItem.DataItem(numpy.zeros((3, 5, 7), numpy.float32)))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                source_data_item, target_data_item = document_model.data_items
+                # a target which kept the other item's data handle until the transaction ended would take the other item's
+                # change.
+                with document_model.item_transaction(target_data_item):
+                    target_data_item.set_xdata(source_data_item.xdata)
+                    source_data_item.set_data(replacement)
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                source_data_item, target_data_item = document_model.data_items
+                self.assertTrue(numpy.array_equal(replacement, numpy.asarray(source_data_item.data)))
+                self.assertTrue(numpy.array_equal(stored, numpy.asarray(target_data_item.data)))
+
+    def test_partial_update_does_not_change_other_item(self):
+        stored = numpy.random.default_rng(65).random((3, 5, 7)).astype(numpy.float32)
+        frame = DataAndMetadata.new_data_and_metadata(numpy.full((5, 7), 9.0, numpy.float32))
+        data_metadata = DataAndMetadata.DataMetadata(data_shape_and_dtype=((3, 5, 7), numpy.dtype(numpy.float32)), data_descriptor=DataAndMetadata.DataDescriptor(True, 0, 2))
+        expected = numpy.copy(stored)
+        expected[0] = 9.0
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(stored))
+                document_model.append_data_item(DataItem.DataItem(numpy.zeros((3, 5, 7), numpy.float32)))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                source_data_item, target_data_item = document_model.data_items
+                # a partial update into the other item's data handle would change the other item's file.
+                with document_model.item_transaction(target_data_item):
+                    target_data_item.set_xdata(source_data_item.xdata)
+                    target_data_item.set_data_and_metadata_partial(data_metadata, frame, (slice(None), slice(None)), (slice(0, 1), slice(None), slice(None)))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                source_data_item, target_data_item = document_model.data_items
+                self.assertTrue(numpy.array_equal(stored, numpy.asarray(source_data_item.data)))
+                self.assertTrue(numpy.array_equal(expected, numpy.asarray(target_data_item.data)))
+
+    def test_partial_update_from_view_of_own_data(self):
+        stored = numpy.random.default_rng(67).random((3, 5, 7))
+        frame = DataAndMetadata.new_data_and_metadata(numpy.full((5, 7), 9.0, numpy.float32))
+        data_metadata = DataAndMetadata.DataMetadata(data_shape_and_dtype=((3, 5, 7), numpy.dtype(numpy.float32)), data_descriptor=DataAndMetadata.DataDescriptor(True, 0, 2))
+        expected = stored.astype(numpy.float32)
+        expected[0] = 9.0
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(stored))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = document_model.data_items[0]
+                with document_model.item_transaction(data_item):
+                    # a set from a view of the item's own data, in another dtype, replaces the item's file while the view reads
+                    # the old one, and a view takes no partial update.
+                    data_item.set_data(data_item.data.astype(numpy.float32))
+                    data_item.set_data_and_metadata_partial(data_metadata, frame, (slice(None), slice(None)), (slice(0, 1), slice(None), slice(None)))
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertTrue(numpy.array_equal(expected, numpy.asarray(document_model.data_items[0].data)))
+
     def test_data_files_log_is_off_by_default_and_records_a_data_file_created_and_deleted_once_on(self):
         logger = logging.getLogger("nion.swift.data_files")
         # a large format size of 256 stores (2, 3) float32 data in ndata and (3, 5, 7) float32 data in HDF5.

@@ -534,7 +534,7 @@ class DataItem(Persistence.PersistentObject):
     # takes either the given data or loads the item's own.
     def __drop_given_data_once_stored(self) -> None:
         with self.__data_ref_count_mutex:
-            if self.__data is not None and not isinstance(self.__data, numpy.ndarray) and self.persistent_object_context and not self.is_write_delayed:
+            if self.__data is not None and not isinstance(self.__data, numpy.ndarray) and self.persistent_object_context:
                 self.__data = None
 
     # write what changed while writes were delayed, the data before the properties which describe it.
@@ -1316,11 +1316,15 @@ class DataItem(Persistence.PersistentObject):
             else:
                 new_data_and_metadata = None
             self.__assign_data_and_metadata(new_data_and_metadata)
-            # the data is written with the new data descriptor, and its properties after it.
+            # write the data, with the new data descriptor, before its properties. write data which isn't a numpy array at
+            # once, also during the write delay, so that the item drops it and loads its own.
             if self.__data is not None:
-                if self.persistent_object_context and not self.is_write_delayed:
-                    self.write_external_data("data", self.__data)
-                    self.__drop_given_data_once_stored()
+                if self.persistent_object_context and (not self.is_write_delayed or not isinstance(self.__data, numpy.ndarray)):
+                    try:
+                        self.write_external_data("data", self.__data)
+                    finally:
+                        # drop the given data also when the write fails, so that the item keeps no other item's data.
+                        self.__drop_given_data_once_stored()
                     self.__data_and_metadata_unloadable = True
             if new_data_and_metadata:
                 self.__write_data_metadata_properties(new_data_and_metadata.data_metadata, new_data_modified)
