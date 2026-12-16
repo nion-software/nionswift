@@ -1038,11 +1038,11 @@ class ProjectStorageSystem(PersistentStorageSystem):
         storage_handler.close()
 
     def __write_data_item_data(self, data_item: DataItem.DataItem, data: StorageHandler.StoredData | None) -> None:
-        if not self.is_write_delayed(data_item):
-            n_bytes = typing.cast(int, numpy.prod(data.shape, dtype=numpy.int64)) * numpy.dtype(data.dtype).itemsize if data is not None else 0
-            data_shape_and_dtype = (data.shape, data.dtype) if data is not None else None
-            with self.__storage_adapter_for_write(data_item, n_bytes, data_shape_and_dtype, is_reserve=False) as storage_adapter:
-                storage_adapter.update_data(data_item, data, data_item.data_descriptor)
+        # the data item decides when to write its data, since it writes data which isn't a numpy array during its write delay.
+        n_bytes = typing.cast(int, numpy.prod(data.shape, dtype=numpy.int64)) * numpy.dtype(data.dtype).itemsize if data is not None else 0
+        data_shape_and_dtype = (data.shape, data.dtype) if data is not None else None
+        with self.__storage_adapter_for_write(data_item, n_bytes, data_shape_and_dtype, is_reserve=False) as storage_adapter:
+            storage_adapter.update_data(data_item, data, data_item.data_descriptor)
 
     def __reserve_data_item_data(self, data_item: DataItem.DataItem, data_shape: typing.Tuple[int, ...], data_dtype: numpy.typing.DTypeLike, data_descriptor: DataAndMetadata.DataDescriptor) -> None:
         n_bytes = typing.cast(int, numpy.prod(data_shape, dtype=numpy.int64)) * numpy.dtype(data_dtype).itemsize
