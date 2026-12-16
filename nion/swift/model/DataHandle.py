@@ -141,3 +141,36 @@ class DataHandleAsTypeView:
 
     def __array__(self, dtype: numpy.typing.DTypeLike | None = None, /, copy: bool | None = None) -> _NDArray:
         return self.__data_handle.__array__(dtype if dtype is not None else self.__dtype, copy=copy)
+
+
+# the default part_bytes of copy_data.
+COPY_PART_BYTES = 128 * 1024 * 1024
+
+
+# typing.Any, here and in _copy_data_parts, since either argument may be an h5py dataset, which has no type annotations.
+def copy_data(destination: typing.Any, source: typing.Any, *, part_bytes: int = COPY_PART_BYTES) -> None:
+    """Copy source into destination, which has the same shape, reading at most part_bytes of source, in its dtype, at a time.
+
+    The source may be a data handle, a view of one, an h5py dataset or a numpy array, and the destination any of these
+    except a view.
+    """
+    assert tuple(destination.shape) == tuple(source.shape), f"{destination.shape=} {source.shape=}"
+    assert part_bytes > 0, f"{part_bytes=}"
+    _copy_data_parts(destination, source, (), tuple(source.shape), numpy.dtype(source.dtype).itemsize, part_bytes)
+
+
+# copy the part of source at index, of the given shape: whole if it fits in part_bytes, and otherwise in runs along its
+# first axis which fit, or index by index along that axis when one index doesn't fit.
+def _copy_data_parts(destination: typing.Any, source: typing.Any, index: tuple[int, ...], shape: tuple[int, ...], itemsize: int, part_bytes: int) -> None:
+    if not shape or int(numpy.prod(shape, dtype=numpy.int64)) * itemsize <= part_bytes:
+        destination[index] = source[index]
+        return
+    index_bytes = int(numpy.prod(shape[1:], dtype=numpy.int64)) * itemsize
+    if index_bytes <= part_bytes:
+        run = part_bytes // index_bytes
+        for start in range(0, shape[0], run):
+            key = index + (slice(start, min(start + run, shape[0])),)
+            destination[key] = source[key]
+    else:
+        for i in range(shape[0]):
+            _copy_data_parts(destination, source, index + (i,), shape[1:], itemsize, part_bytes)
