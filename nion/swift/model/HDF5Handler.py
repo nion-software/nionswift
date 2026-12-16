@@ -274,7 +274,11 @@ class HDF5Handler(StorageHandler.StorageHandler):
             if data is self.__get_data_handle():
                 data_files_logger.debug("data written through its handle: %s, file type HDF5", self.__file_path)
             else:
-                self.__dataset[:] = data
+                # a data handle or a view of one may be larger than memory, so copy it in parts.
+                if isinstance(data, (DataHandle.DataHandle, DataHandle.DataHandleAsTypeView)):
+                    DataHandle.copy_data(self.__dataset, data)
+                else:
+                    self.__dataset[:] = data
                 self._write_count += 1
                 data_files_logger.debug("data written: %s, file type HDF5, shape %s, dtype %s", self.__file_path, data.shape, data.dtype)
             if json_properties is not None:

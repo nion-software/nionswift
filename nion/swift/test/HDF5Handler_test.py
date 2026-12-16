@@ -14,6 +14,7 @@ import numpy.typing
 
 # local libraries
 from nion.data import DataAndMetadata
+from nion.swift.model import DataHandle
 from nion.swift.model import HDF5Handler
 from nion.swift.model import Cache
 from nion.swift.model import StorageHandler
@@ -182,6 +183,24 @@ class TestHDF5Handler(unittest.TestCase):
                 other_handler.write_data(data_handle, data_descriptor, datetime.datetime.now())
                 self.assertEqual(other_write_count + 1, other_handler._write_count)
                 self.assertTrue(numpy.array_equal(stored, numpy.asarray(other_handler.read_data())))
+
+    def test_copy_data_in_parts(self):
+        stored = numpy.random.default_rng(42).random((7, 4, 5))
+        data_descriptor = DataAndMetadata.DataDescriptor(False, 1, 2)
+        # each part size takes one branch of the copy: runs of first-axis indexes with a shorter last run, one index at a
+        # time, and runs within a row. the view converts its dtype as it reads, so the part size counts its itemsize.
+        for part_bytes in (3 * 4 * 5 * 4, 4 * 5 * 4, 3 * 4):
+            with self.subTest(part_bytes=part_bytes), tempfile.TemporaryDirectory() as directory:
+                handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "data.h5", HDF5Handler.HDF5HandlerFactory())
+                other_handler = HDF5Handler.HDF5Handler(pathlib.Path(directory) / "other.h5", HDF5Handler.HDF5HandlerFactory())
+                with contextlib.closing(handler), contextlib.closing(other_handler):
+                    handler.write_data(stored, data_descriptor, datetime.datetime.now())
+                    other_handler.write_data(numpy.zeros((7, 4, 5), numpy.float32), data_descriptor, datetime.datetime.now())
+                    data_handle = handler.read_data()
+                    other_data_handle = other_handler.read_data()
+                    assert data_handle is not None and other_data_handle is not None
+                    DataHandle.copy_data(other_data_handle, data_handle.astype(numpy.float32), part_bytes=part_bytes)
+                    self.assertTrue(numpy.array_equal(stored.astype(numpy.float32), numpy.asarray(other_handler.read_data())))
 
     def test_busy_idle_file_closes_once_free(self):
         # data which another thread writes, and which waits for an event when the write reads it, so that the write holds
