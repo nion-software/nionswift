@@ -450,6 +450,19 @@ class TestImportExportManagerClass(unittest.TestCase):
             handler.write_display_item(display_item, pathlib.Path(file_path), "csv")
             self.assertFalse(os.path.exists(file_path))
 
+    def test_nhdf_round_trip_of_rgba_image(self):
+        with TestContext.create_memory_context() as test_context, tempfile.TemporaryDirectory() as directory:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data = numpy.arange(8 * 9 * 4, dtype=numpy.uint8).reshape((8, 9, 4))
+            document_model.append_data_item(DataItem.new_data_item(data))
+            file_path = pathlib.Path(directory) / "image.nhdf"
+            writer = ImportExportManager.ImportExportManager().get_writer_by_id("nhdf-io-handler")
+            writer.write_display_item(document_model.display_items[0], file_path, "nhdf")
+            document_controller.receive_files([str(file_path)])
+            self.assertEqual(2, len(document_model.data_items))
+            self.assertTrue(numpy.array_equal(data, document_model.data_items[1].data))
+
     def test_export_nhdf_handles_composite_line_plot_uuids(self):
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()

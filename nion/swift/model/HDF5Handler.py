@@ -19,6 +19,7 @@ import numpy
 import numpy.typing
 
 from nion.data import DataAndMetadata
+from nion.data import Image
 from nion.swift.model import DataHandle
 from nion.swift.model import StorageHandler
 from nion.swift.model import Utility
@@ -480,7 +481,10 @@ class HDFImportExportDriver:
                 collection_dimension_count = data_item_properties.get("collection_dimension_count", 0)
                 datum_dimension_count = data_item_properties.get("datum_dimension_count", 0)
                 data_descriptor = DataAndMetadata.DataDescriptor(is_sequence, collection_dimension_count, datum_dimension_count)
-                assert data_descriptor.expected_dimension_count == len(ds.shape)
+                # the color channels of RGB data are a dimension of the dataset, and the data descriptor doesn't count them.
+                dimensional_shape = Image.dimensional_shape_from_shape_and_dtype(ds.shape, ds.dtype)
+                assert dimensional_shape is not None
+                assert data_descriptor.expected_dimension_count == len(dimensional_shape)
                 storage_handler_attributes = StorageHandler.StorageHandlerAttributes(
                     data_item_uuid,
                     DateTime.utcnow(),
