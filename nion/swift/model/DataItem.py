@@ -1018,7 +1018,7 @@ class DataItem(Persistence.PersistentObject):
 
     @property
     def session_metadata(self) -> DataAndMetadata.MetadataType:
-        return copy.deepcopy(self._get_persistent_property_value("session"))
+        return typing.cast(DataAndMetadata.MetadataType, copy.deepcopy(self._get_persistent_property_value("session")))
 
     @session_metadata.setter
     def session_metadata(self, value: DataAndMetadata.MetadataType) -> None:
