@@ -573,6 +573,59 @@ class TestImportExportManagerClass(unittest.TestCase):
             finally:
                 os.remove(file_path)
 
+    def test_export_keeps_provenance_through_second_project(self):
+        for io_handler_id, extension in (("ndata1-io-handler", "ndata1"), ("numpy-io-handler", "npy"), ("nhdf-io-handler", "nhdf")):
+            with self.subTest(io_handler_id=io_handler_id), tempfile.TemporaryDirectory() as directory1, tempfile.TemporaryDirectory() as directory2:
+                import_export_manager = ImportExportManager.ImportExportManager()
+                writer = import_export_manager.get_writer_by_id(io_handler_id)
+                file_path1 = pathlib.Path(directory1) / f"first.{extension}"
+                file_path2 = pathlib.Path(directory2) / f"second.{extension}"
+                with TestContext.FileProfileContext(pathlib.Path(directory1)) as test_context:
+                    document_model = test_context.create_document_controller().document_model
+                    document_model.append_data_item(DataItem.new_data_item(numpy.zeros((8, 8))))
+                    document_model.data_items[0].title = "Survey"
+                    provenance = {"original_project_uuid": str(document_model._project.project_uuid),
+                                  "original_project_name": "Project",
+                                  "original_data_item_uuid": str(document_model.data_items[0].uuid),
+                                  "original_data_item_title": "Survey"}
+                    import_export_manager.write_display_item_with_writer(writer, document_model.display_items[0], file_path1)
+                with TestContext.FileProfileContext(pathlib.Path(directory2)) as test_context:
+                    document_controller = test_context.create_document_controller()
+                    document_model = document_controller.document_model
+                    document_controller.receive_files([str(file_path1)])
+                    self.assertEqual(provenance, document_model.data_items[0].metadata.get("provenance"))
+                    document_model.data_items[0].title = "Renamed"
+                    import_export_manager.write_display_item_with_writer(writer, document_model.display_items[0], file_path2)
+                    document_controller.receive_files([str(file_path2)])
+                    self.assertEqual(provenance, document_model.data_items[1].metadata.get("provenance"))
+
+    def test_export_with_numpy_values_in_metadata(self):
+        for io_handler_id, extension in (("ndata1-io-handler", "ndata1"), ("numpy-io-handler", "npy"), ("nhdf-io-handler", "nhdf")):
+            with self.subTest(io_handler_id=io_handler_id), TestContext.create_memory_context() as test_context, tempfile.TemporaryDirectory() as directory:
+                document_controller = test_context.create_document_controller()
+                document_model = document_controller.document_model
+                metadata = {"hardware_source": {"exposure": numpy.float32(0.5)}, "instrument": {"defocus": numpy.float64(1.5)}}
+                document_model.append_data_item(DataItem.new_data_item(DataAndMetadata.new_data_and_metadata(numpy.zeros((8, 8)), metadata=metadata)))
+                file_path = pathlib.Path(directory) / f"data.{extension}"
+                import_export_manager = ImportExportManager.ImportExportManager()
+                import_export_manager.write_display_item_with_writer(import_export_manager.get_writer_by_id(io_handler_id), document_model.display_items[0], file_path)
+                document_controller.receive_files([str(file_path)])
+                imported_metadata = document_model.data_items[1].metadata
+                self.assertEqual(0.5, imported_metadata["hardware_source"]["exposure"])
+                self.assertEqual(1.5, imported_metadata["instrument"]["defocus"])
+
+    def test_export_does_not_change_data_item_metadata(self):
+        for io_handler_id, extension in (("ndata1-io-handler", "ndata1"), ("numpy-io-handler", "npy"), ("nhdf-io-handler", "nhdf")):
+            with self.subTest(io_handler_id=io_handler_id), TestContext.create_memory_context() as test_context, tempfile.TemporaryDirectory() as directory:
+                document_model = test_context.create_document_model()
+                data_item = DataItem.new_data_item(DataAndMetadata.new_data_and_metadata(numpy.zeros((8, 8)), metadata={"a": 1}))
+                document_model.append_data_item(data_item)
+                import_export_manager = ImportExportManager.ImportExportManager()
+                writer = import_export_manager.get_writer_by_id(io_handler_id)
+                import_export_manager.write_display_item_with_writer(writer, document_model.display_items[0], pathlib.Path(directory) / f"data.{extension}")
+                self.assertEqual({"a": 1}, data_item.metadata)
+                self.assertEqual({"a": 1}, data_item.write_to_dict()["metadata"])
+
 
 if __name__ == '__main__':
     logging.getLogger().setLevel(logging.DEBUG)

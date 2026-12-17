@@ -49,6 +49,18 @@ The data format to which you are exporting must support data in the format of th
 * **NData 1** - NData files include all the data and calibration information and are useful for transferring small data items between programs. The NData 1 format is a zip file.
 * **NData HDF** - NData HDF files include data, calibration and other metadata, and display and can be used to transfer display and data between programs. This format is good for large data items.
 
+Export formats which save the metadata of a data item also record where the data came from. The record is in the metadata under ``provenance``, with these entries:
+
+* ``original_project_uuid`` - The UUID of the project which first exported the data. It is the unique identifier stored in the project's ``.nsproj`` file.
+* ``original_project_name`` - The name of that project.
+* ``original_data_item_uuid`` - The UUID of the data item in that project. The data item may have changed since the export, so a matching UUID doesn't mean that the data is the same.
+* ``original_data_item_title`` - The title of that data item.
+
+If you import the file into another project and export it again from there, the record still gives the first project and its data item. After you import a file, the :ref:`Metadata Panel` shows the record. The record doesn't describe how the data was computed.
+
+.. note::
+    Files exported by earlier versions of Nion Swift have no record. If you import one of them and export it again, the record gives the project into which you imported it, and the data item in that project.
+
 You can select which data items to export by selecting one or more items in the data panel and context clicking on one of the items and then choosing the :menuselection:`File --> Export Single...` or the :menuselection:`File --> Export Multiple...` menu item.
 
 The :menuselection:`File --> Export Single...` menu item will export the currently focused item to the data format that you choose and with the specific file name and location that you specify.

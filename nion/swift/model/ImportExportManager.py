@@ -418,6 +418,32 @@ def convert_data_element_to_data_and_metadata_1(data_element: DataElementType) -
                                                  timezone_offset=tz_value)
 
 
+def create_export_metadata(metadata: DataAndMetadata.MetadataType, data_item: DataItem.DataItem) -> dict[str, typing.Any]:
+    """Return a copy of the metadata which also records the provenance of the data item, for writing to an exported file.
+
+    The metadata is that of the data item, as the caller exports it. The provenance gives the original project and the original
+    data item. If the metadata already has them, from an import, they are kept, so that they describe the first export which
+    recorded them. A data item which isn't in a project gets no entries.
+
+    The copy has only values which JSON supports, converted as they are when a project is saved.
+    """
+    # typing.Any and dict, since the metadata is free-form and is written as JSON.
+    export_metadata: dict[str, typing.Any] = Utility.clean_dict(dict(metadata))
+    project = data_item.project if data_item.container else None
+    provenance = export_metadata.get("provenance", dict())
+    # a value which isn't a dict comes from other software, and is kept. the entries are added together, so that they always
+    # describe the same export.
+    if project and project.project_uuid and isinstance(provenance, dict) and "original_project_uuid" not in provenance:
+        # the project name leaves out the folder, which may name a person or an account, since an exported file may be shared.
+        export_metadata["provenance"] = provenance | {
+            "original_project_uuid": str(project.project_uuid),
+            "original_project_name": pathlib.Path(project.storage_location_str).stem,
+            "original_data_item_uuid": str(data_item.uuid),
+            "original_data_item_title": data_item.title
+        }
+    return export_metadata
+
+
 def create_data_element_from_data_item(data_item: DataItem.DataItem, include_data: bool = True) -> DataElementType:
     data_element: DataElementType = dict()
     data_element["version"] = 1
@@ -731,6 +757,10 @@ class NDataImportExportHandler(ImportExportHandler):
         data_item = display_item.data_item
         assert data_item
         data_element = create_data_element_from_data_item(data_item, include_data=False)
+        export_metadata = create_export_metadata(data_element.get("metadata", dict()), data_item)
+        data_element["metadata"] = export_metadata
+        # the properties repeat the hardware_source metadata.
+        data_element["properties"] = export_metadata.get("hardware_source", dict())
         data = data_item.data
         if data is not None:
             # the entries are written into the zip file as they are made, so that the export writes no other file. an entry
@@ -744,6 +774,40 @@ class NDataImportExportHandler(ImportExportHandler):
 class ImportExportDriver(typing.Protocol):
     def read_data(self, file_path: pathlib.Path, storage_handler_provider: StorageHandler.StorageHandlerProvider) -> StorageHandler.StorageHandlerImportData: ...
     def write_display_item(self, path: pathlib.Path, items: typing.Sequence[StorageHandler.StorageHandlerExportItem]) -> None: ...
+
+
+class _ExportDataItem:
+    """A data item as an import/export driver writes it, with its export metadata."""
+
+    def __init__(self, data_item: DataItem.DataItem) -> None:
+        self.__data_item = data_item
+
+    def write_to_dict(self) -> StorageHandler.PersistentDictType:
+        """Return the properties of the data item, with its export metadata in place of its metadata."""
+        properties = self.__data_item.write_to_dict()
+        properties["metadata"] = create_export_metadata(properties.get("metadata", dict()), self.__data_item)
+        return properties
+
+    @property
+    def data(self) -> _DataArrayType:
+        """Return the data, which is loaded only when the driver asks for it."""
+        return typing.cast(_DataArrayType, self.__data_item.data)
+
+
+class _ExportDisplayItem:
+    """A display item as an import/export driver writes it, with the export metadata of its data items."""
+
+    def __init__(self, display_item: DisplayItem.DisplayItem) -> None:
+        self.__display_item = display_item
+
+    def write_to_dict(self) -> StorageHandler.PersistentDictType:
+        """Return the properties of the display item."""
+        return self.__display_item.write_to_dict()
+
+    @property
+    def data_items(self) -> typing.Sequence[_ExportDataItem]:
+        """Return the data items of the display item, in order."""
+        return [_ExportDataItem(data_item) for data_item in self.__display_item.data_items]
 
 
 class DelegatedImportExportHandler(ImportExportHandler):
@@ -766,7 +830,7 @@ class DelegatedImportExportHandler(ImportExportHandler):
         return any(data_item.has_data for data_item in display_item.data_items)
 
     def write_display_item(self, display_item: DisplayItem.DisplayItem, path: pathlib.Path, extension: str) -> None:
-        self.__driver.write_display_item(path, [typing.cast(StorageHandler.StorageHandlerExportItem, display_item)])
+        self.__driver.write_display_item(path, [_ExportDisplayItem(display_item)])
 
 
 class NumPyImportExportHandler(ImportExportHandler):
@@ -807,6 +871,10 @@ class NumPyImportExportHandler(ImportExportHandler):
         data_path = path
         metadata_path = data_path.with_suffix(".json")
         data_element = create_data_element_from_data_item(data_item, include_data=False)
+        export_metadata = create_export_metadata(data_element.get("metadata", dict()), data_item)
+        data_element["metadata"] = export_metadata
+        # the properties repeat the hardware_source metadata.
+        data_element["properties"] = export_metadata.get("hardware_source", dict())
         data = data_item.data
         if data is not None:
             try:
