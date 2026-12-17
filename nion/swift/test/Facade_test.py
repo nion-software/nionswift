@@ -19,6 +19,7 @@ from nion.swift import Thumbnails
 from nion.swift import Undo
 from nion.swift.model import DataItem
 from nion.swift.model import Graphics
+from nion.swift.model import ImportExportManager
 from nion.swift.test import TestContext
 from nion.ui import Declarative
 from nion.ui import UserInterface
@@ -712,6 +713,36 @@ class TestFacadeClass(unittest.TestCase):
                 self.assertEqual(("x", 0), console.interpret_command(f"api.run_script(file_path={str(script_path)!r}, stdout=sys.stdout)"))
             finally:
                 console.close()
+
+    def test_io_handler_delegate_receives_provenance(self):
+
+        class IOHandlerDelegate:
+            io_handler_id = "test-io-handler"
+            io_handler_name = "Test"
+            io_handler_extensions = ["test"]
+
+            def __init__(self) -> None:
+                self.metadata = dict()
+
+            def can_write_data_and_metadata(self, data_and_metadata, extension) -> bool:
+                return True
+
+            def write_data_and_metadata(self, data_and_metadata, file_path, extension) -> None:
+                self.metadata = data_and_metadata.metadata
+
+        with create_memory_profile_context() as profile_context:
+            document_model = profile_context.create_document_controller_with_application().document_model
+            document_model.append_data_item(DataItem.new_data_item(DataAndMetadata.new_data_and_metadata(numpy.zeros((8, 8)), metadata={"a": 1})))
+            api = Facade.get_api("~1.0", "~1.0")
+            delegate = IOHandlerDelegate()
+            io_handler_reference = api.create_data_and_metadata_io_handler(delegate)
+            try:
+                ImportExportManager.ImportExportManager().write_display_item(document_model.display_items[0], pathlib.Path("data.test"))
+            finally:
+                io_handler_reference.close()
+            self.assertEqual(1, delegate.metadata["a"])
+            self.assertEqual(str(document_model._project.project_uuid), delegate.metadata["provenance"]["original_project_uuid"])
+
 
 if __name__ == '__main__':
     unittest.main()
