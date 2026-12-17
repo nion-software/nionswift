@@ -463,6 +463,19 @@ class TestImportExportManagerClass(unittest.TestCase):
             self.assertEqual(2, len(document_model.data_items))
             self.assertTrue(numpy.array_equal(data, document_model.data_items[1].data))
 
+    def test_nhdf_import_into_hdf5_storage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file_path = pathlib.Path(directory) / "data.nhdf"
+            data = numpy.arange(4 * 5 * 6 * 7, dtype=numpy.float32).reshape((4, 5, 6, 7))
+            with TestContext.FileProfileContext(pathlib.Path(directory), large_format_size=0) as test_context:
+                document_controller = test_context.create_document_controller()
+                document_model = document_controller.document_model
+                document_model.append_data_item(DataItem.new_data_item(DataAndMetadata.new_data_and_metadata(data, data_descriptor=DataAndMetadata.DataDescriptor(False, 2, 2))))
+                writer = ImportExportManager.ImportExportManager().get_writer_by_id("nhdf-io-handler")
+                writer.write_display_item(document_model.display_items[0], file_path, "nhdf")
+                document_controller.receive_files([str(file_path)])
+                self.assertTrue(numpy.array_equal(data, document_model.data_items[1].data))
+
     def test_export_nhdf_handles_composite_line_plot_uuids(self):
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()

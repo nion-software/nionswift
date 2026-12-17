@@ -492,7 +492,8 @@ class HDFImportExportDriver:
                     ds.nbytes
                 )
                 storage_handler = storage_handler_provider.make_storage_handler(storage_handler_attributes)
-                storage_handler.write_data(data_item_data, data_descriptor, storage_handler_attributes.created_local)
+                # the data handle lets the storage copy the dataset in parts, since it may be larger than memory.
+                storage_handler.write_data(DataHandle.DataHandle(data_item_data), data_descriptor, storage_handler_attributes.created_local)
                 storage_handler.write_properties(data_item_properties, storage_handler_attributes.created_local)
                 storage_handlers.append(storage_handler)
         if "index" in fp:
