@@ -1,5 +1,5 @@
 """
-    A module for the handle a data item hands out for data stored in a file.
+    A module for a handle which stands in for the array of a dataset.
 """
 from __future__ import annotations
 
@@ -13,22 +13,22 @@ _NDArray = numpy.typing.NDArray[typing.Any]
 
 
 class DataHandle:
-    """A handle to a data item's data stored in a file, standing in for the array.
+    """A handle to a dataset, standing in for its array.
 
-    A data item stored in HDF5 hands out a data handle as its data, in place of the file's dataset. The handle has the
-    interface of an h5py dataset (shape, dtype, ndim, size, nbytes, len, indexing, assignment by index, iteration,
-    conversion to numpy and a lazy astype), and a copy method, which returns the whole array as a numpy array.
+    The dataset is an object with the interface of an h5py dataset, such as an h5py dataset itself. The handle has that
+    interface too (shape, dtype, ndim, size, nbytes, len, indexing, assignment by index, iteration, conversion to numpy and
+    a lazy astype), and a copy method, which returns the whole array as a numpy array.
 
-    Indexing returns numpy arrays which are copies, so a slice of a handle owns its data and keeps no link to the file.
-    Assignment by index writes into the file. Converting the handle to numpy, or copying it, reads the whole array.
+    Indexing returns numpy arrays which are copies, so a slice of a handle owns its data and keeps no link to the dataset.
+    Assignment by index writes into the dataset. Converting the handle to numpy, or copying it, reads the whole array.
 
     The handle doesn't have numpy's operators or its other array methods, such as arithmetic, reshape, ravel, T, real
     and flags, and an h5py dataset doesn't either; convert the handle to numpy first.
 
-    Callers reach the stored data only through the handle, which doesn't expose the dataset.
+    Callers reach the data only through the handle, which doesn't expose the dataset.
     """
 
-    # the dataset is an h5py dataset, which has no type information.
+    # typing.Any, since the dataset is any object with the interface of an h5py dataset, and h5py has no type information.
     def __init__(self, dataset: typing.Any) -> None:
         self.__dataset = dataset
 
