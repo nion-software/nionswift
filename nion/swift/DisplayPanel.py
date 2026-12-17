@@ -3099,44 +3099,56 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
         return self.display_clicked(modifiers)
 
     def __show_context_menu(self, display_items: typing.Sequence[DisplayItem.DisplayItem], gx: int, gy: int) -> bool:
-        action_context = self.document_controller.get_action_context_for_display_items(display_items, self)
-        menu = self.document_controller.create_context_menu()
-        self.document_controller.populate_context_menu(menu, action_context)
-        if self.__document_controller.is_action_enabled("display_panel.clear", action_context):
-            menu.add_separator()
-            self.__document_controller.add_action_to_menu(menu, "display_panel.clear", action_context)
-        if self.__document_controller.is_action_enabled("display_panel.select_siblings", action_context):
-            menu.add_separator()
-            self.__document_controller.add_action_to_menu(menu, "display_panel.select_siblings", action_context)
+        dc = self.__document_controller
+        action_context = dc.get_action_context_for_display_items(display_items, self)
+        menu = dc.create_context_menu()
+
+        # reveal
+        dc.add_action_to_menu_if_enabled(menu, "display.reveal", action_context)
+        dc.add_reveal_items_to_menu(menu, action_context)
+
+        # panel management
+        menu.add_separator()
+        dc.add_action_to_menu_if_enabled(menu, "display_panel.clear", action_context)
+        dc.add_action_to_menu_if_enabled(menu, "display_panel.select_siblings", action_context)
+        dc.add_action_to_menu_if_enabled(menu, "display_panel.close", action_context)
+
+        # export
+        menu.add_separator()
+        dc.add_action_to_menu_if_enabled(menu, "file.export", action_context)
+        dc.add_action_to_menu_if_enabled(menu, "file.export_batch", action_context)
+
         if action_context.display_panel:
+            # splits
             menu.add_separator()
-            self.__document_controller.add_action_to_menu(menu, "workspace.split_vertical", action_context)
-            self.__document_controller.add_action_to_menu(menu, "workspace.split_horizontal", action_context)
-            menu.add_separator()
-            split_menu = self.document_controller.create_sub_menu()
+            dc.add_action_to_menu(menu, "workspace.split_vertical", action_context)
+            dc.add_action_to_menu(menu, "workspace.split_horizontal", action_context)
+            split_menu = dc.create_sub_menu()
             menu.add_sub_menu(_("Display Panel Split"), split_menu)
-            self.__document_controller.add_action_to_menu(split_menu, "workspace.split_2x2", action_context)
-            self.__document_controller.add_action_to_menu(split_menu, "workspace.split_3x2", action_context)
-            self.__document_controller.add_action_to_menu(split_menu, "workspace.split_3x3", action_context)
-            self.__document_controller.add_action_to_menu(split_menu, "workspace.split_4x3", action_context)
-            self.__document_controller.add_action_to_menu(split_menu, "workspace.split_4x4", action_context)
-            self.__document_controller.add_action_to_menu(split_menu, "workspace.split_5x4", action_context)
-            menu.add_separator()
-            self.__document_controller.add_action_to_menu_if_enabled(menu, "workspace.new_workspace_from_selection", action_context)
-        if self.__document_controller.is_action_enabled("display_panel.close", action_context):
-            menu.add_separator()
-            self.__document_controller.add_action_to_menu(menu, "display_panel.close", action_context)
-        if self.__document_controller.is_action_enabled("item.delete", action_context):
-            menu.add_separator()
-            self.__document_controller.add_action_to_menu(menu, "item.delete", action_context)
+            for action_id in ("workspace.split_2x2", "workspace.split_3x2", "workspace.split_3x3",
+                              "workspace.split_4x3", "workspace.split_4x4", "workspace.split_5x4"):
+                dc.add_action_to_menu(split_menu, action_id, action_context)
+
+        # new workspace
+        menu.add_separator()
+        dc.add_action_to_menu_if_enabled(menu, "workspace.new_workspace_from_selection", action_context)
+
+        # delete
+        menu.add_separator()
+        dc.add_action_to_menu_if_enabled(menu, "item.delete", action_context)
+
         if action_context.display_panel:
+            # browsers
             menu.add_separator()
-            self.__document_controller.add_action_to_menu(menu, "display_panel.show_item", action_context)
-            self.__document_controller.add_action_to_menu(menu, "display_panel.show_thumbnail_browser", action_context)
-            self.__document_controller.add_action_to_menu(menu, "display_panel.show_grid_browser", action_context)
-            self.__document_controller.add_action_to_menu(menu, "display_panel.show_detail_browser", action_context)
+            dc.add_action_to_menu(menu, "display_panel.show_item", action_context)
+            dc.add_action_to_menu(menu, "display_panel.show_detail_browser", action_context)
+            dc.add_action_to_menu(menu, "display_panel.show_thumbnail_browser", action_context)
+            dc.add_action_to_menu(menu, "display_panel.show_grid_browser", action_context)
+
+            # display panel types (detectors, etc.)
             menu.add_separator()
-            DisplayPanelManager().build_menu(menu, self.__document_controller, self)
+            DisplayPanelManager().build_menu(menu, dc, self)
+
         menu.popup(gx, gy)
         return True
 

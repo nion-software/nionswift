@@ -2791,7 +2791,6 @@ class DocumentController(Window.Window):
         return new_display_items
 
     def create_context_menu_for_display(self, display_items: typing.List[DisplayItem.DisplayItem]) -> UserInterface.Menu:
-        # only used in tests
         menu = self.create_context_menu()
         action_context = self.get_action_context_for_display_items(display_items, None)
         self.populate_context_menu(menu, action_context)
@@ -2803,14 +2802,13 @@ class DocumentController(Window.Window):
         self.add_action_to_menu_if_enabled(menu, "display.reveal", action_context)
         self.add_action_to_menu_if_enabled(menu, "file.export", action_context)
         self.add_action_to_menu_if_enabled(menu, "file.export_batch", action_context)
+        self.add_reveal_items_to_menu(menu, action_context, separate_groups=True)
 
-        # the reveal items below run display.reveal, which reveals from a display panel only, so they are left out of
-        # the menu when there is no display panel, such as in the data panel.
+    def add_reveal_items_to_menu(self, menu: UserInterface.Menu, action_context: DocumentController.ActionContext, *, separate_groups: bool = False) -> None:
         if not action_context.display_panel:
             return
 
         def reveal_data_item(data_item: DataItem.DataItem) -> None:
-            # same as selecting menu item for 'reveal'
             if revealed_display_item := self.document_model.get_best_display_item_for_data_item(data_item):
                 self.perform_action_for_display_items("display.reveal", [revealed_display_item], action_context.display_panel)
 
@@ -2822,25 +2820,20 @@ class DocumentController(Window.Window):
             reveal_text = _("Reveal")
             return f"{reveal_text} {text} \"{truncated_title}\""
 
+        def add_group(data_items: typing.Sequence[DataItem.DataItem], text: str) -> None:
+            if data_items:
+                if separate_groups:
+                    menu.add_separator()
+                for data_item_ in data_items:
+                    menu.add_menu_item(make_reveal_menu_item_title(data_item_, text), make_reveal_data_item_callback(data_item_))
+
         data_item = action_context.data_item
         if data_item:
-            source_data_items = self.document_model.get_source_data_items(data_item)
-            if len(source_data_items) > 0:
-                menu.add_separator()
-                for data_item_ in source_data_items:
-                    menu.add_menu_item(make_reveal_menu_item_title(data_item_, _("Source")), make_reveal_data_item_callback(data_item_))
-            dependent_data_items = self.document_model.get_dependent_data_items(data_item)
-            if len(dependent_data_items) > 0:
-                menu.add_separator()
-                for data_item_ in dependent_data_items:
-                    menu.add_menu_item(make_reveal_menu_item_title(data_item_, _("Dependent")), make_reveal_data_item_callback(data_item_))
+            add_group(self.document_model.get_source_data_items(data_item), _("Source"))
+            add_group(self.document_model.get_dependent_data_items(data_item), _("Dependent"))
         display_item = action_context.display_item
-        if display_item:
-            if len(display_item.data_items) > 1:
-                menu.add_separator()
-                for data_item_ in display_item.data_items:
-                    menu.add_menu_item(make_reveal_menu_item_title(data_item_, _("Component")), make_reveal_data_item_callback(data_item_))
-
+        if display_item and len(display_item.data_items) > 1:
+            add_group(display_item.data_items, _("Component"))
     class ActionContext(Window.ActionContext):
         """Action contact.
 
