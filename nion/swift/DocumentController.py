@@ -2790,6 +2790,22 @@ class DocumentController(Window.Window):
         self.select_display_items_in_data_panel(new_display_items)
         return new_display_items
 
+    def add_group_separator_to_menu(self, menu: UserInterface.Menu) -> None:
+        """Add a separator to the menu to start a new group, unless the menu is empty or already ends with a separator."""
+        if menu.items and not menu.items[-1].is_separator:
+            menu.add_separator()
+
+    def add_action_group_to_menu(self, menu: UserInterface.Menu, action_ids: typing.Sequence[str], action_context: DocumentController.ActionContext, *, include_disabled: bool = False) -> None:
+        """Add the actions to the menu as a group, separated from the items above it.
+
+        Add only the enabled actions, unless include_disabled is True. Add no separator when the group adds no actions.
+        """
+        group_action_ids = [action_id for action_id in action_ids if include_disabled or self.is_action_enabled(action_id, action_context)]
+        if group_action_ids:
+            self.add_group_separator_to_menu(menu)
+            for action_id in group_action_ids:
+                self.add_action_to_menu(menu, action_id, action_context)
+
     def add_reveal_items_to_menu(self, menu: UserInterface.Menu, action_context: DocumentController.ActionContext) -> None:
         """Add items to the menu which reveal the sources and dependents of the context's data item.
 

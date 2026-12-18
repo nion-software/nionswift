@@ -1500,13 +1500,13 @@ class TestDisplayPanelClass(unittest.TestCase):
     def test_image_display_panel_produces_context_menu_with_correct_item_count(self):
         self.assertIsNone(self.document_controller.ui.popup)
         self.display_panel._context_menu_event_for_testing(500, 500)
-        # show, sep, delete, sep, split h, split v, sep, none, sep, data, thumbnails, browser, detail, sep
+        # reveal, sep, clear, select, close, sep, export, export batch, sep, split top/bottom, split left/right, split menu, sep, new workspace, sep, delete, sep, item, detail, thumbnails, grid, sep
         self.assertEqual(22, len(self.document_controller.ui.popup.items))
 
     def test_image_display_panel_produces_context_menu_with_correct_item_count_outside_image_area(self):
         self.assertIsNone(self.document_controller.ui.popup)
         self.display_panel._context_menu_event_for_testing(10, 32)  # header + 10
-        # show, sep, delete, sep, split h, split v, sep, none, sep, data, thumbnails, browser, detail, sep
+        # reveal, sep, clear, select, close, sep, export, export batch, sep, split top/bottom, split left/right, split menu, sep, new workspace, sep, delete, sep, item, detail, thumbnails, grid, sep
         self.assertEqual(22, len(self.document_controller.ui.popup.items))
 
     def test_image_display_panel_with_no_image_produces_context_menu_with_correct_item_count(self):
@@ -1514,8 +1514,8 @@ class TestDisplayPanelClass(unittest.TestCase):
         self.assertIsNone(self.document_controller.ui.popup)
         self.display_panel.refresh_layout_immediate()
         self.display_panel._context_menu_event_for_testing(500, 500)
-        # reveal, export, sep, del, sep, split h, split v, sep, none, sep, data, thumbnails, browser, detail, sep
-        self.assertEqual(16, len(self.document_controller.ui.popup.items))
+        # select, close, sep, split top/bottom, split left/right, split menu, sep, item, detail, thumbnails, grid, sep
+        self.assertEqual(12, len(self.document_controller.ui.popup.items))
 
     def test_empty_display_panel_produces_context_menu_with_correct_item_count(self):
         d = {"type": "image", "display-panel-type": "empty-display-panel"}
@@ -1523,8 +1523,15 @@ class TestDisplayPanelClass(unittest.TestCase):
         self.assertIsNone(self.document_controller.ui.popup)
         self.display_panel.refresh_layout_immediate()
         self.display_panel._context_menu_event_for_testing(500, 500)
-        # reveal, export, sep, del, sep, split h, split v, sep, none, sep, data, thumbnails, browser, detail, sep
-        self.assertEqual(16, len(self.document_controller.ui.popup.items))
+        # select, close, sep, split top/bottom, split left/right, split menu, sep, item, detail, thumbnails, grid, sep
+        self.assertEqual(12, len(self.document_controller.ui.popup.items))
+
+    def test_empty_display_panel_context_menu_has_no_leading_separator(self):
+        d = {"type": "image", "display-panel-type": "empty-display-panel"}
+        self.display_panel.change_display_panel_content(d)
+        self.display_panel.refresh_layout_immediate()
+        self.display_panel._context_menu_event_for_testing(500, 500)
+        self.assertFalse(self.document_controller.ui.popup.items[0].is_separator)
 
     def test_cycle_display_in_grid_browser_shows_the_detail_browser(self):
         self.document_controller.workspace_controller.switch_to_display_content(self.display_panel, "browser-display-panel", self.display_item)
@@ -1544,8 +1551,8 @@ class TestDisplayPanelClass(unittest.TestCase):
         self.assertIsNone(self.document_controller.ui.popup)
         self.display_panel.refresh_layout_immediate()
         self.display_panel._context_menu_event_for_testing(40, 40)
-        # show, sep, delete, sep, split h, split v, sep, none, sep, data, thumbnails, browser, detail, sep
-        self.assertEqual(21, len(self.document_controller.ui.popup.items))
+        # reveal, sep, clear, select, close, sep, export, export batch, sep, split top/bottom, split left/right, split menu, sep, delete, sep, item, detail, thumbnails, grid, sep
+        self.assertEqual(20, len(self.document_controller.ui.popup.items))
 
     def test_browser_display_panel_produces_context_menu_with_correct_item_count_over_area_to_right_of_data_item(self):
         d = {"type": "image", "display-panel-type": "browser-display-panel"}
@@ -1554,8 +1561,8 @@ class TestDisplayPanelClass(unittest.TestCase):
         self.assertIsNone(self.document_controller.ui.popup)
         self.display_panel.refresh_layout_immediate()
         self.display_panel._context_menu_event_for_testing(300, 40)
-        # reveal, export, sep, del, sep, split h, split v, sep, none, sep, data, thumbnails, browser, detail, sep
-        self.assertEqual(16, len(self.document_controller.ui.popup.items))
+        # select, close, sep, split top/bottom, split left/right, split menu, sep, item, detail, thumbnails, grid, sep
+        self.assertEqual(12, len(self.document_controller.ui.popup.items))
 
     def test_browser_display_panel_produces_context_menu_with_correct_item_count_below_last_data_item(self):
         d = {"type": "image", "display-panel-type": "browser-display-panel"}
@@ -1564,8 +1571,8 @@ class TestDisplayPanelClass(unittest.TestCase):
         self.assertIsNone(self.document_controller.ui.popup)
         self.display_panel.refresh_layout_immediate()
         self.display_panel._context_menu_event_for_testing(300, 300)
-        # reveal, export, sep, del, sep, split h, split v, sep, none, sep, data, thumbnails, browser, detail, sep
-        self.assertEqual(16, len(self.document_controller.ui.popup.items))
+        # select, close, sep, split top/bottom, split left/right, split menu, sep, item, detail, thumbnails, grid, sep
+        self.assertEqual(12, len(self.document_controller.ui.popup.items))
 
     def test_browser_context_menu_deletes_all_selected_items(self):
         with TestContext.create_memory_context() as test_context:
