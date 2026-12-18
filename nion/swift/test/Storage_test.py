@@ -1281,6 +1281,17 @@ class TestStorageClass(unittest.TestCase):
                 data_item = document_model.data_items[0]
                 self.assertTrue(numpy.array_equal(small_data, data_item.data))
 
+    def test_reserve_complex_data_in_hdf5(self):
+        # a large format size of 0 stores any data in HDF5.
+        with create_temp_profile_context(large_format_size=0) as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem()
+                document_model.append_data_item(data_item)
+                data_item.reserve_data(data_shape=(8, 8), data_dtype=numpy.dtype(numpy.complex64), data_descriptor=DataAndMetadata.DataDescriptor(False, 0, 2))
+                self.assertEqual(numpy.dtype(numpy.complex64), data_item.data.dtype)
+                self.assertTrue(numpy.array_equal(numpy.zeros((8, 8), numpy.complex64), data_item.data))
+
     def test_metadata_works_in_reserved_data(self):
         with create_temp_profile_context() as profile_context:
             document_model = profile_context.create_document_model(auto_close=False)
