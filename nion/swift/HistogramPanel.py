@@ -25,6 +25,7 @@ from nion.swift.model import Graphics
 from nion.ui import CanvasItem
 from nion.ui import DrawingContext
 from nion.ui import Widgets
+from nion.ui import Window
 from nion.utils import Binding
 from nion.utils import Event
 from nion.utils import Geometry
@@ -388,7 +389,8 @@ class HistogramWidget(Widgets.CompositeWidgetBase):
                  display_item_stream: Stream.AbstractStream[DisplayItem.DisplayItem],
                  histogram_widget_data_model: Model.PropertyModel[HistogramWidgetData],
                  color_map_data_model: Model.PropertyModel[_RGBA8ImageDataType],
-                 cursor_changed_fn: typing.Callable[[typing.Optional[float], typing.Optional[typing.Tuple[float, float]]], None]) -> None:
+                 cursor_changed_fn: typing.Callable[[typing.Optional[float], typing.Optional[typing.Tuple[float, float]]], None],
+                 *, panel_id: str | None = None) -> None:
         content_widget = document_controller.ui.create_column_widget(properties={"min-height": 84, "max-height": 84})
         super().__init__(content_widget)
 
@@ -427,7 +429,8 @@ class HistogramWidget(Widgets.CompositeWidgetBase):
                     upper_display_limit = data_min + display_limits[1] * (data_max - data_min)
                     new_display_limits = (lower_display_limit, upper_display_limit)
 
-                document_controller.perform_action("raster_display.set_display_limits", parameters={"display_limits": new_display_limits})
+                document_controller.perform_action("raster_display.set_display_limits", parameters={"display_limits": new_display_limits},
+                                                   invoked_from=Window.ActionOrigin.PANEL, invoked_from_id=panel_id)
 
         def cursor_changed(canvas_x: typing.Optional[float]) -> None:
             if callable(cursor_changed_fn):
@@ -977,7 +980,7 @@ class HistogramPanel(Panel.Panel):
 
         self.__color_map_data_model: Model.PropertyModel[_RGBA8ImageDataType] = Model.StreamValueModel(color_map_data_stream, cmp=numpy.array_equal)
 
-        self._histogram_widget = HistogramWidget(document_controller, display_item_stream, self.__histogram_widget_data_model, self.__color_map_data_model, cursor_changed_fn)
+        self._histogram_widget = HistogramWidget(document_controller, display_item_stream, self.__histogram_widget_data_model, self.__color_map_data_model, cursor_changed_fn, panel_id=panel_id)
         self._statistics_widget = StatisticsWidget(self.ui, self.__statistics_model)
 
         # create the main column with the histogram and the statistics section
