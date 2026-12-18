@@ -2797,6 +2797,12 @@ class DocumentController(Window.Window):
         self.add_reveal_items_to_menu(menu, action_context, separate_groups=True)
 
     def add_reveal_items_to_menu(self, menu: UserInterface.Menu, action_context: DocumentController.ActionContext, *, separate_groups: bool = False) -> None:
+        """Add items to the menu which reveal the sources and dependents of the context's data item.
+
+        When the context's display item has several data items, also add an item to reveal each of them. Add nothing
+        when the context has no display panel.
+        """
+        # the reveal items run display.reveal, which reveals from a display panel only.
         if not action_context.display_panel:
             return
 
@@ -2826,6 +2832,7 @@ class DocumentController(Window.Window):
         display_item = action_context.display_item
         if display_item and len(display_item.data_items) > 1:
             add_group(display_item.data_items, _("Component"))
+
     class ActionContext(Window.ActionContext):
         """Action contact.
 
