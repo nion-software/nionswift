@@ -2790,12 +2790,7 @@ class DocumentController(Window.Window):
         self.select_display_items_in_data_panel(new_display_items)
         return new_display_items
 
-    def populate_context_menu(self, menu: UserInterface.Menu, action_context: DocumentController.ActionContext) -> None:
-        self.add_action_to_menu_if_enabled(menu, "file.export", action_context)
-        self.add_action_to_menu_if_enabled(menu, "file.export_batch", action_context)
-        self.add_reveal_items_to_menu(menu, action_context, separate_groups=True)
-
-    def add_reveal_items_to_menu(self, menu: UserInterface.Menu, action_context: DocumentController.ActionContext, *, separate_groups: bool = False) -> None:
+    def add_reveal_items_to_menu(self, menu: UserInterface.Menu, action_context: DocumentController.ActionContext) -> None:
         """Add items to the menu which reveal the sources and dependents of the context's data item.
 
         When the context's display item has several data items, also add an item to reveal each of them. Add nothing
@@ -2818,11 +2813,8 @@ class DocumentController(Window.Window):
             return f"{reveal_text} {text} \"{truncated_title}\""
 
         def add_group(data_items: typing.Sequence[DataItem.DataItem], text: str) -> None:
-            if data_items:
-                if separate_groups:
-                    menu.add_separator()
-                for data_item_ in data_items:
-                    menu.add_menu_item(make_reveal_menu_item_title(data_item_, text), make_reveal_data_item_callback(data_item_))
+            for data_item_ in data_items:
+                menu.add_menu_item(make_reveal_menu_item_title(data_item_, text), make_reveal_data_item_callback(data_item_))
 
         data_item = action_context.data_item
         if data_item:
