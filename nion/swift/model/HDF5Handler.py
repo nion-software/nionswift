@@ -301,9 +301,11 @@ class HDF5Handler(StorageHandler.StorageHandler):
                 self.__release_file()
                 StorageHandler.delete_data_file(pathlib.Path(self.__file_path), reason="data reserved")
                 self.__file.open()
-            # reserve the data
+            # reserve the data, filled with a zero of its own dtype, since h5py can't convert an integer fill value to
+            # every dtype, such as a complex one.
             chunks = get_write_chunk_shape_for_data(data_shape, data_dtype, data_descriptor)
-            self.__dataset = self.__file.fp.require_dataset("data", shape=data_shape, dtype=data_dtype, fillvalue=0, chunks=chunks)
+            fill_value = numpy.zeros((), dtype=data_dtype)
+            self.__dataset = self.__file.fp.require_dataset("data", shape=data_shape, dtype=data_dtype, fillvalue=fill_value, chunks=chunks)
             if json_properties is not None:
                 self.__dataset.attrs["properties"] = json_properties
             else:
