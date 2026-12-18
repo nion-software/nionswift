@@ -2790,14 +2790,6 @@ class DocumentController(Window.Window):
         self.select_display_items_in_data_panel(new_display_items)
         return new_display_items
 
-    def create_context_menu_for_display(self, display_items: typing.List[DisplayItem.DisplayItem]) -> UserInterface.Menu:
-        menu = self.create_context_menu()
-        action_context = self.get_action_context_for_display_items(display_items, None)
-        self.populate_context_menu(menu, action_context)
-        menu.add_separator()
-        self.add_action_to_menu(menu, "item.delete", action_context)
-        return menu
-
     def populate_context_menu(self, menu: UserInterface.Menu, action_context: DocumentController.ActionContext) -> None:
         self.add_action_to_menu_if_enabled(menu, "display.reveal", action_context)
         self.add_action_to_menu_if_enabled(menu, "file.export", action_context)
