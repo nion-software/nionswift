@@ -755,11 +755,25 @@ class DelegatedImportExportHandler(ImportExportHandler):
         class StorageHandlerProvider:
             def __init__(self, project_storage_system: FileStorageSystem.ProjectStorageSystem) -> None:
                 self.__project_storage_system = project_storage_system
+                self.storage_handlers = list[StorageHandler.StorageHandler]()
 
             def make_storage_handler(self, attributes: StorageHandler.StorageHandlerAttributes) -> StorageHandler.StorageHandler:
-                return self.__project_storage_system._make_storage_handler(attributes)
+                storage_handler = self.__project_storage_system._make_storage_handler(attributes)
+                self.storage_handlers.append(storage_handler)
+                return storage_handler
 
-        import_data = self.__driver.read_data(file_path, StorageHandlerProvider(project_storage_system))
+        storage_handler_provider = StorageHandlerProvider(project_storage_system)
+        try:
+            import_data = self.__driver.read_data(file_path, storage_handler_provider)
+        except BaseException:
+            # a failed import, an interrupt included, adds nothing to the project, so delete every file it wrote. the file
+            # of a complete item would otherwise load as a data item when the project next opens.
+            for storage_handler in storage_handler_provider.storage_handlers:
+                try:
+                    project_storage_system._delete_unused_storage_handler(storage_handler, reason="import failed")
+                finally:
+                    storage_handler.close()
+            raise
         return ImportData(import_data.storage_handlers, import_data.uuid_map, import_data.items)
 
     def can_write_display_item(self, display_item: DisplayItem.DisplayItem, extension: str) -> bool:
