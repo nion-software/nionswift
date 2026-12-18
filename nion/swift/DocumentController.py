@@ -2751,7 +2751,8 @@ class DocumentController(Window.Window):
                     loaded_data_item = project._load_data_item(data_item_properties)
                     if loaded_data_item:
                         data_items.append(loaded_data_item)
-                # keep a list of display items for bookkeeping.
+                # collect the display items which this file adds: read the file's own display items, then make a new one
+                # for each data item which none of them shows.
                 display_items = list[DisplayItem.DisplayItem]()
                 for item_d in import_data.items:
                     if item_d.get("type") == "display_item":
@@ -2771,18 +2772,20 @@ class DocumentController(Window.Window):
                 # after loading, ensure the display data stream gets updated properly.
                 for display_item_ in display_items:
                     display_item_.finish_project_read()
-                # after loading, any data items without a display get one. also add to the group, if desired.
+                # give each data item a display item of its own, unless a display item of the file already shows it.
                 for data_item in data_items:
-                    display_item = document_model.get_display_item_for_data_item(data_item)
-                    if not display_item:
+                    if not document_model.get_display_items_for_data_item(data_item):
                         display_item = DisplayItem.DisplayItem(data_item=data_item)
                         document_model.append_display_item(display_item)
-                    if data_group:
+                        display_items.append(display_item)
+                # place each display item once, since a display item may show several data items: insert it into the data
+                # group, if one is given, or else return it.
+                if data_group:
+                    for display_item in display_items:
                         data_group.insert_display_item(index, display_item)
                         index += 1
-                    else:
-                        display_items.append(display_item)
-                new_display_items.extend(display_items)
+                else:
+                    new_display_items.extend(display_items)
             except Exception as e:
                 logging.debug(f"Could not read image {file_path} / {e}")
                 traceback.print_exc()
