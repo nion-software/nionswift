@@ -3104,25 +3104,18 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
         menu = document_controller.create_context_menu()
 
         # reveal
-        document_controller.add_action_to_menu_if_enabled(menu, "display.reveal", action_context)
+        document_controller.add_action_group_to_menu(menu, ["display.reveal"], action_context)
         document_controller.add_reveal_items_to_menu(menu, action_context)
 
         # panel management
-        menu.add_separator()
-        document_controller.add_action_to_menu_if_enabled(menu, "display_panel.clear", action_context)
-        document_controller.add_action_to_menu_if_enabled(menu, "display_panel.select_siblings", action_context)
-        document_controller.add_action_to_menu_if_enabled(menu, "display_panel.close", action_context)
+        document_controller.add_action_group_to_menu(menu, ["display_panel.clear", "display_panel.select_siblings", "display_panel.close"], action_context)
 
         # export
-        menu.add_separator()
-        document_controller.add_action_to_menu_if_enabled(menu, "file.export", action_context)
-        document_controller.add_action_to_menu_if_enabled(menu, "file.export_batch", action_context)
+        document_controller.add_action_group_to_menu(menu, ["file.export", "file.export_batch"], action_context)
 
         if action_context.display_panel:
             # splits
-            menu.add_separator()
-            document_controller.add_action_to_menu(menu, "workspace.split_vertical", action_context)
-            document_controller.add_action_to_menu(menu, "workspace.split_horizontal", action_context)
+            document_controller.add_action_group_to_menu(menu, ["workspace.split_vertical", "workspace.split_horizontal"], action_context, include_disabled=True)
             split_menu = document_controller.create_sub_menu()
             menu.add_sub_menu(_("Display Panel Split"), split_menu)
             document_controller.add_action_to_menu(split_menu, "workspace.split_2x2", action_context)
@@ -3133,23 +3126,19 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
             document_controller.add_action_to_menu(split_menu, "workspace.split_5x4", action_context)
 
         # new workspace
-        menu.add_separator()
-        document_controller.add_action_to_menu_if_enabled(menu, "workspace.new_workspace_from_selection", action_context)
+        document_controller.add_action_group_to_menu(menu, ["workspace.new_workspace_from_selection"], action_context)
 
         # delete
-        menu.add_separator()
-        document_controller.add_action_to_menu_if_enabled(menu, "item.delete", action_context)
+        document_controller.add_action_group_to_menu(menu, ["item.delete"], action_context)
 
         if action_context.display_panel:
             # browsers
-            menu.add_separator()
-            document_controller.add_action_to_menu(menu, "display_panel.show_item", action_context)
-            document_controller.add_action_to_menu(menu, "display_panel.show_detail_browser", action_context)
-            document_controller.add_action_to_menu(menu, "display_panel.show_thumbnail_browser", action_context)
-            document_controller.add_action_to_menu(menu, "display_panel.show_grid_browser", action_context)
+            document_controller.add_action_group_to_menu(menu, ["display_panel.show_item", "display_panel.show_detail_browser",
+                                                                "display_panel.show_thumbnail_browser", "display_panel.show_grid_browser"],
+                                                         action_context, include_disabled=True)
 
             # display panel types (detectors, etc.)
-            menu.add_separator()
+            document_controller.add_group_separator_to_menu(menu)
             DisplayPanelManager().build_menu(menu, document_controller, self)
 
         menu.popup(gx, gy)

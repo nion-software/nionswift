@@ -175,6 +175,22 @@ class TestDataPanelClass(unittest.TestCase):
             self.assertNotIn(display_items[1], document_model.display_items)
             self.assertIn(display_items[2], document_model.display_items)
 
+    def test_data_panel_context_menu_has_no_repeated_separators(self) -> None:
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            document_model.append_data_item(DataItem.DataItem(numpy.zeros((8, 8))))
+            document_controller.periodic()
+            data_panel = typing.cast(DataPanel.DataPanel, document_controller.find_dock_panel("data-panel"))
+            canvas_widget = data_panel.data_view_widget
+            canvas_widget.canvas_item.layout_immediate(Geometry.IntSize(width=320, height=480))
+            assert canvas_widget.on_context_menu_event
+            canvas_widget.on_context_menu_event(40, 40, 40, 40)
+            popup = typing.cast(TestUI.UserInterface, document_controller.ui).popup
+            assert popup
+            repeated_separator_indexes = [index for index, (item, next_item) in enumerate(zip(popup.items, popup.items[1:])) if item.is_separator and next_item.is_separator]
+            self.assertEqual([], repeated_separator_indexes)
+
     # make sure switching between two views containing data items from the same group
     # switch between those data items in the data panel when switching.
     def test_selected_data_item_persistence(self):
