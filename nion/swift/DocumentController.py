@@ -3920,18 +3920,11 @@ class CreateWorkspaceFromSelectionAction(WorkspaceNewAction):
             return self.action_name  # If the action is disabled return the default name
 
         selection = window.selected_display_items
-        data_item = selection[0].data_item
-        display_item = context.display_item
         item_count = len(selection)
         if item_count > 1:
             h, w = Workspace.Workspace.get_split_for_selection(item_count)
             return _("New Workspace From Selection") + f" {h}x{w} ({item_count} items)"
-        elif data_item and len(context.model.get_display_items_for_data_item(data_item)) == 1:
-            displayed_title = display_item.displayed_title if display_item else data_item.title
-            return _("New Workspace From Item") + f" \"{displayed_title}\""
-        elif display_item:
-            return _("New Workspace From Item") + f" \"{display_item.displayed_title}\""
-        return self.action_name
+        return _("New Workspace From Item") + f" \"{selection[0].displayed_title}\""
 
 
 Window.register_action(WorkspaceChangeSplits())
