@@ -2791,7 +2791,6 @@ class DocumentController(Window.Window):
         return new_display_items
 
     def populate_context_menu(self, menu: UserInterface.Menu, action_context: DocumentController.ActionContext) -> None:
-        self.add_action_to_menu_if_enabled(menu, "display.reveal", action_context)
         self.add_action_to_menu_if_enabled(menu, "file.export", action_context)
         self.add_action_to_menu_if_enabled(menu, "file.export_batch", action_context)
         self.add_reveal_items_to_menu(menu, action_context, separate_groups=True)
@@ -4336,7 +4335,7 @@ class DisplayRevealAction(Window.Action):
 
     def is_enabled(self, context: Window.ActionContext) -> bool:
         context = typing.cast(DocumentController.ActionContext, context)
-        return context.display_item is not None
+        return context.display_panel is not None and context.display_item is not None
 
 
 class DisplaySnapshotAction(Window.Action):
