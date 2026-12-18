@@ -16,6 +16,7 @@ import numpy
 # local libraries
 from nion.swift import Application
 from nion.swift import DataItemThumbnailWidget
+from nion.swift import DataPanel
 from nion.swift import DocumentController
 from nion.swift import DisplayPanel
 from nion.swift import Facade
@@ -634,33 +635,6 @@ class TestDocumentControllerClass(unittest.TestCase):
                 display_data_channel.display_limits = display_data_channel.display_values.data_range
                 self.assertEqual(len(display_data_channel.display_limits), 2)
 
-    def test_context_menu_succeeds_with_no_display_item(self):
-        with TestContext.create_memory_context() as test_context:
-            document_controller = test_context.create_document_controller()
-            document_model = document_controller.document_model
-            data_item = DataItem.DataItem(numpy.ones((8, 8), numpy.float32))
-            document_model.append_data_item(data_item)
-            display_item = document_model.get_display_item_for_data_item(data_item)
-            document_controller.select_display_items_in_data_panel([display_item])
-            with contextlib.closing(document_controller.create_context_menu_for_display(list())):
-                pass
-            with contextlib.closing(document_controller.create_context_menu_for_display(list())):
-                pass
-
-    def test_delete_by_context_menu_actually_deletes_item_from_library(self):
-        with TestContext.create_memory_context() as test_context:
-            document_controller = test_context.create_document_controller()
-            document_model = document_controller.document_model
-            source_data_item = DataItem.DataItem(numpy.ones((8, 8), numpy.float32))
-            document_model.append_data_item(source_data_item)
-            source_display_item = document_model.get_display_item_for_data_item(source_data_item)
-            context_menu = document_controller.create_context_menu_for_display([source_display_item])
-            context_menu_items = context_menu.items
-            delete_item = next(x for x in context_menu_items if x.title.startswith("Delete Data Item"))
-            delete_item.callback()
-            document_controller.periodic()
-            self.assertEqual(len(document_model.data_items), 0)
-
     def test_delete_by_display_panel_context_menu_only_deletes_data_item_in_display_panel(self):
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()
@@ -670,16 +644,18 @@ class TestDocumentControllerClass(unittest.TestCase):
             source_display_item = document_model.get_display_item_for_data_item(source_data_item)
             extra_data_item = DataItem.DataItem(numpy.ones((8, 8), numpy.float32))
             document_model.append_data_item(extra_data_item)
+            display_panel = document_controller.selected_display_panel
+            display_panel.set_display_panel_display_item(source_display_item)
+            header_height = display_panel.header_canvas_item.header_height
+            display_panel.layout_immediate(Geometry.IntSize(1000 + header_height, 1000))
             document_controller.selection.set(0)
             document_controller.selection.add(1)
             document_controller.selected_display_panel = None  # use the document controller selection
-            self.assertEqual(2, len(document_controller.selected_display_items))
-            context_menu = document_controller.create_context_menu_for_display([source_display_item])
-            context_menu_items = context_menu.items
-            delete_item = next(x for x in context_menu_items if x.title.startswith("Delete Data Item"))
+            display_panel._context_menu_event_for_testing(500, 500)
+            delete_item = next(x for x in document_controller.ui.popup.items if x.title.startswith("Delete Data Item"))
             delete_item.callback()
             document_controller.periodic()
-            self.assertEqual(1, len(document_model.data_items))
+            self.assertEqual([extra_data_item], list(document_model.data_items))
             self.assertEqual(1, len(document_controller.selection.indexes))
 
     def test_delete_by_data_panel_context_menu_only_deletes_all_selected_data_items(self):
@@ -690,15 +666,21 @@ class TestDocumentControllerClass(unittest.TestCase):
             document_model.append_data_item(source_data_item)
             extra_data_item = DataItem.DataItem(numpy.ones((8, 8), numpy.float32))
             document_model.append_data_item(extra_data_item)
+            document_model.append_data_item(DataItem.DataItem(numpy.ones((8, 8), numpy.float32)))
+            document_controller.periodic()
+            unselected_display_item = document_controller.filtered_display_items_model.display_items[2]
+            data_panel = typing.cast(DataPanel.DataPanel, document_controller.find_dock_panel("data-panel"))
+            canvas_widget = data_panel.data_view_widget
+            canvas_widget.canvas_item.layout_immediate(Geometry.IntSize(width=320, height=480))
             document_controller.selection.set(0)
             document_controller.selection.add(1)
             document_controller.selected_display_panel = None  # this would occur when user clicks in data panel
-            context_menu = document_controller.create_context_menu_for_display(document_controller.selected_display_items)
-            context_menu_items = context_menu.items
-            delete_item = next(x for x in context_menu_items if x.title.startswith("Delete Display Items"))
+            assert canvas_widget.on_context_menu_event
+            canvas_widget.on_context_menu_event(40, 40, 40, 40)
+            delete_item = next(x for x in document_controller.ui.popup.items if x.title.startswith("Delete Display Items"))
             delete_item.callback()
             document_controller.periodic()
-            self.assertEqual(len(document_model.data_items), 0)
+            self.assertEqual([unselected_display_item], list(document_model.display_items))
             self.assertEqual(len(document_controller.selection.indexes), 0)
 
     def test_reveal_source_from_display_panel_context_menu_selects_source_in_data_panel(self):
@@ -729,8 +711,15 @@ class TestDocumentControllerClass(unittest.TestCase):
             source_display_item = document_model.get_display_item_for_data_item(source_data_item)
             inverted_data_item = document_model.get_invert_new(source_display_item, source_data_item, None)
             inverted_display_item = document_model.get_display_item_for_data_item(inverted_data_item)
-            context_menu = document_controller.create_context_menu_for_display([inverted_display_item])
-            self.assertFalse(any(x.title.startswith("Reveal Source") for x in context_menu.items))
+            document_controller.periodic()
+            data_panel = typing.cast(DataPanel.DataPanel, document_controller.find_dock_panel("data-panel"))
+            canvas_widget = data_panel.data_view_widget
+            canvas_widget.canvas_item.layout_immediate(Geometry.IntSize(width=320, height=480))
+            # the items in the list are 80 pixels high.
+            inverted_index = list(document_controller.filtered_display_items_model.display_items).index(inverted_display_item)
+            assert canvas_widget.on_context_menu_event
+            canvas_widget.on_context_menu_event(40, 40 + 80 * inverted_index, 40, 40 + 80 * inverted_index)
+            self.assertFalse(any(x.title.startswith("Reveal Source") for x in document_controller.ui.popup.items))
 
     def test_selected_display_items_is_non_empty_for_single_focused_display_panel_with_display_item(self):
         with TestContext.create_memory_context() as test_context:
@@ -801,11 +790,15 @@ class TestDocumentControllerClass(unittest.TestCase):
             document_model = document_controller.document_model
             data_item = DataItem.DataItem(numpy.ones((8, 8), numpy.float32))
             document_model.append_data_item(data_item)
+            document_controller.periodic()
+            data_panel = typing.cast(DataPanel.DataPanel, document_controller.find_dock_panel("data-panel"))
+            canvas_widget = data_panel.data_view_widget
+            canvas_widget.canvas_item.layout_immediate(Geometry.IntSize(width=320, height=480))
             document_controller.selection.set(0)
             document_controller.selected_display_panel = None  # this would occur when user clicks in data panel
-            context_menu = document_controller.create_context_menu_for_display(document_controller.selected_display_items)
-            context_menu_items = context_menu.items
-            delete_item = next(x for x in context_menu_items if x.title.startswith("Delete Data Item"))
+            assert canvas_widget.on_context_menu_event
+            canvas_widget.on_context_menu_event(40, 40, 40, 40)
+            delete_item = next(x for x in document_controller.ui.popup.items if x.title.startswith("Delete Data Item"))
             delete_item.callback()
             document_controller.periodic()
             self.assertEqual(len(document_model.data_items), 0)
