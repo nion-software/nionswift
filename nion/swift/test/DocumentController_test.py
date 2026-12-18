@@ -702,6 +702,15 @@ class TestDocumentControllerClass(unittest.TestCase):
             display_items = document_controller.filtered_display_items_model.display_items
             self.assertEqual([source_display_item], [display_items[index] for index in document_controller.selection.indexes])
 
+    def test_reveal_in_data_panel_is_disabled_without_a_display_panel(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            document_model.append_data_item(DataItem.DataItem(numpy.ones((8, 8), numpy.float32)))
+            document_controller.selection.set(0)
+            document_controller.selected_display_panel = None  # this would occur when user clicks in data panel
+            self.assertFalse(document_controller.is_action_enabled("display.reveal", document_controller._get_action_context()))
+
     def test_data_panel_context_menu_has_no_reveal_source_item(self):
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()
