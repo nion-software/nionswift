@@ -3246,7 +3246,17 @@ class API_1:
                     getattr(self.__io_handler_delegate, "write_data_item")(DataItem(data_item), file_path, extension)
                 else:
                     assert hasattr(self.__io_handler_delegate, "write_data_and_metadata")
-                    getattr(self.__io_handler_delegate, "write_data_and_metadata")(data_and_metadata, file_path, extension)
+                    assert data_and_metadata
+                    # the delegate writes the metadata it is given, so give it the export metadata.
+                    export_data_and_metadata = DataAndMetadata.new_data_and_metadata(data,
+                                                                                     intensity_calibration=data_and_metadata.intensity_calibration,
+                                                                                     dimensional_calibrations=data_and_metadata.dimensional_calibrations,
+                                                                                     metadata=ImportExportManager.create_export_metadata(data_and_metadata.metadata, data_item),
+                                                                                     timestamp=data_and_metadata.timestamp,
+                                                                                     data_descriptor=data_and_metadata.data_descriptor,
+                                                                                     timezone=data_and_metadata.timezone,
+                                                                                     timezone_offset=data_and_metadata.timezone_offset)
+                    getattr(self.__io_handler_delegate, "write_data_and_metadata")(export_data_and_metadata, file_path, extension)
 
     class IOHandlerReference:
 
