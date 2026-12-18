@@ -2821,7 +2821,7 @@ class DocumentController(Window.Window):
 
         def reveal_data_item(data_item: DataItem.DataItem) -> None:
             if revealed_display_item := self.document_model.get_best_display_item_for_data_item(data_item):
-                self.perform_action_for_display_items("display.reveal", [revealed_display_item], action_context.display_panel)
+                self.perform_action_for_display_items("display.reveal", [revealed_display_item], action_context.display_panel, invoked_from=Window.ActionOrigin.CONTEXT_MENU)
 
         def make_reveal_data_item_callback(data_item: DataItem.DataItem) -> typing.Callable[[], None]:
             return functools.partial(reveal_data_item, data_item)
