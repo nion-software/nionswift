@@ -63,6 +63,7 @@ from nion.swift import Task
 from nion.swift import Workspace
 from nion.swift.model import ApplicationData
 from nion.swift.model import DataGroup as DataGroupModule
+from nion.swift.model import DataHandle
 from nion.swift.model import DataItem as DataItemModule
 from nion.swift.model import DataStructure as DataStructureModule
 from nion.swift.model import DisplayItem as DisplayItemModule
@@ -3078,6 +3079,9 @@ class DataAndMetadataIOHandlerInterface:
     def read_data_and_metadata(self, extension: str, file_path: str) -> DataAndMetadata.DataAndMetadata:
         """Read data from the file_path and return it in a data_and_metadata object.
 
+        The data may be an array, or an object with shape, dtype and __array__ which reads its data when it is indexed.
+        The import copies the object in parts and then releases it.
+
         .. versionadded:: 1.0
 
         :param extension: The extension of the file_path, e.g. "tif".
@@ -3228,6 +3232,10 @@ class API_1:
         def read_data_elements(self, extension: str, file_path: pathlib.Path) -> typing.Sequence[ImportExportManager.DataElementType]:
             data_and_metadata = self.__io_handler_delegate.read_data_and_metadata(extension, str(file_path))
             data_element = ImportExportManager.create_data_element_from_extended_data(data_and_metadata)
+            # wrap data which isn't an array in a data handle, which the storage copies in parts.
+            data = data_element.get("data")
+            if data is not None and not isinstance(data, (numpy.ndarray, DataHandle.DataHandle)):
+                data_element["data"] = DataHandle.DataHandle(data)
             return [data_element]
 
         def can_write(self, data_metadata: DataAndMetadata.DataMetadata, extension: str) -> bool:

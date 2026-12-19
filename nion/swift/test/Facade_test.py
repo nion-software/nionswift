@@ -795,6 +795,24 @@ class TestFacadeClass(unittest.TestCase):
             self.assertEqual(1, delegate.metadata["a"])
             self.assertEqual(str(document_model._project.project_uuid), delegate.metadata["provenance"]["original_project_uuid"])
 
+    def test_import_from_reader_which_returns_dataset(self):
+        data = numpy.arange(4 * 5 * 6, dtype=numpy.float32).reshape((4, 5, 6))
+        dataset = ArrayBackedDataset(data)
+        io_handler_delegate = ArrayBackedDatasetIOHandlerDelegate(lambda: dataset, DataAndMetadata.DataDescriptor(False, 2, 1))
+        io_handler_reference = Facade.get_api("~1.0", "~1.0").create_data_and_metadata_io_handler(io_handler_delegate)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                file_path = pathlib.Path(directory) / "data.dataset"
+                file_path.touch()
+                with TestContext.FileProfileContext(pathlib.Path(directory), large_format_size=0) as test_context:
+                    document_controller = test_context.create_document_controller()
+                    document_controller.receive_files([str(file_path)])
+                    self.assertTrue(numpy.array_equal(data, document_controller.document_model.data_items[0].data))
+            # the import copies the dataset in parts, so that it can import a dataset larger than memory.
+            self.assertFalse(dataset.is_read_whole)
+        finally:
+            io_handler_reference.close()
+
     def test_read_data_returns_array_for_dataset(self):
         data = numpy.arange(4 * 5, dtype=numpy.float32).reshape((4, 5))
         io_handler_delegate = ArrayBackedDatasetIOHandlerDelegate(lambda: ArrayBackedDataset(data))
