@@ -5,6 +5,7 @@ import sys
 import tempfile
 import typing
 import unittest
+import weakref
 
 # third party libraries
 import numpy
@@ -32,6 +33,57 @@ Facade.initialize()
 
 def create_memory_profile_context() -> TestContext.MemoryProfileContext:
     return TestContext.MemoryProfileContext()
+
+
+class ArrayBackedDataset:
+    """A dataset which reads an array on request, as a reader's view of a file does, and supports no arithmetic.
+
+    It records a read of the whole array in is_read_whole.
+    """
+
+    def __init__(self, data: numpy.ndarray) -> None:
+        self.__data = data
+        self.is_read_whole = False
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        return self.__data.shape
+
+    @property
+    def dtype(self) -> numpy.dtype:
+        return self.__data.dtype
+
+    def __getitem__(self, key: typing.Any) -> numpy.ndarray:
+        return self.__data[key]
+
+    def __array__(self, dtype: typing.Any = None, copy: bool | None = None) -> numpy.ndarray:
+        self.is_read_whole = True
+        return numpy.asarray(self.__data, dtype=dtype)
+
+
+class ArrayBackedDatasetIOHandlerDelegate:
+    """An IO handler delegate which reads a file as the dataset which make_dataset returns.
+
+    It keeps only a weak reference to the dataset, in dataset_reference, so that a test sees whether Swift releases it. A test
+    which uses the dataset afterwards keeps its own reference.
+    """
+
+    io_handler_id = "dataset-io-handler"
+    io_handler_name = "Dataset"
+    io_handler_extensions = ["dataset"]
+
+    def __init__(self, make_dataset: typing.Callable[[], ArrayBackedDataset], data_descriptor: DataAndMetadata.DataDescriptor | None = None) -> None:
+        self.__make_dataset = make_dataset
+        self.__data_descriptor = data_descriptor
+        self.dataset_reference: weakref.ref[ArrayBackedDataset] | None = None
+
+    def read_data_and_metadata(self, extension: str, file_path: str) -> DataAndMetadata.DataAndMetadata:
+        dataset = self.__make_dataset()
+        self.dataset_reference = weakref.ref(dataset)
+        return DataAndMetadata.new_data_and_metadata(dataset, data_descriptor=self.__data_descriptor)
+
+    def can_write_data_and_metadata(self, data_metadata: DataAndMetadata.DataMetadata, extension: str) -> bool:
+        return False
 
 
 class TestFacadeClass(unittest.TestCase):
@@ -742,6 +794,22 @@ class TestFacadeClass(unittest.TestCase):
                 io_handler_reference.close()
             self.assertEqual(1, delegate.metadata["a"])
             self.assertEqual(str(document_model._project.project_uuid), delegate.metadata["provenance"]["original_project_uuid"])
+
+    def test_read_data_returns_array_for_dataset(self):
+        data = numpy.arange(4 * 5, dtype=numpy.float32).reshape((4, 5))
+        io_handler_delegate = ArrayBackedDatasetIOHandlerDelegate(lambda: ArrayBackedDataset(data))
+        io_handler_reference = Facade.get_api("~1.0", "~1.0").create_data_and_metadata_io_handler(io_handler_delegate)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                file_path = pathlib.Path(directory) / "data.dataset"
+                file_path.touch()
+                read_data = ImportExportManager.ImportExportManager().read_data(file_path)
+            # use the data as an array, which read_data returns.
+            self.assertTrue(numpy.array_equal(data - 1, read_data - 1))
+            # read_data releases the dataset, which would otherwise keep a reader's file open.
+            self.assertIsNone(io_handler_delegate.dataset_reference())
+        finally:
+            io_handler_reference.close()
 
 
 if __name__ == '__main__':

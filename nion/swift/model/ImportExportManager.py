@@ -185,13 +185,27 @@ class ImportExportManager(metaclass=Utility.Singleton):
         io_handler = self.__find_io_handler_for_extension(extension)
         return io_handler.read_import_data(extension, path, project_storage_system) if io_handler else ImportData(list(), dict(), list())
 
-    # read file, return data
     def read_data(self, path: pathlib.Path) -> typing.Optional[_DataArrayType]:
+        """Read the data of the first data item in a file, as an array.
+
+        The array is read into memory whole, even when the reader returns an object which reads its data when it is indexed. The
+        method releases that object before it returns.
+
+        path is the file to read, and its extension chooses the reader.
+
+        Returns the array, or None if the file does not exist, no reader handles its extension, or the reader returns no data.
+        An exception which the reader raises propagates to the caller.
+        """
         extension = path.suffix[1:].lower()  # remove the leading "." and convert to lower case
         io_handler = self.__find_io_handler_for_extension(extension)
         if io_handler:
             data_items = io_handler.read_data_items(extension, path)
-            return data_items[0].data if data_items else None
+            try:
+                return numpy.asarray(data_items[0].data) if data_items else None
+            finally:
+                # close the data items, which releases the reader's data.
+                for data_item in data_items:
+                    data_item.close()
         return None
 
     def write_display_item_with_writer(self, writer: ImportExportHandler, display_item: DisplayItem.DisplayItem, path: pathlib.Path) -> None:
