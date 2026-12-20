@@ -1202,6 +1202,11 @@ class InspectComputationDialog(Declarative.WindowHandler):
         return None
 
 
+# show the computation in the computation inspector of the window, bringing the inspector to the front if it already shows the computation.
+def open_inspect_computation_dialog(document_controller: DocumentController.DocumentController, computation: Symbolic.Computation) -> None:
+    document_controller.show_dialog(InspectComputationDialog, lambda: InspectComputationDialog(document_controller, computation).window, key=computation)
+
+
 class ComputationErrorNotificationHandler(Declarative.Handler):
     """Declarative component handler for a section in a multiple acquire method component."""
 
@@ -1241,7 +1246,7 @@ class ComputationErrorNotificationHandler(Declarative.Handler):
         for window in self.app.windows:
             document_model = typing.cast(typing.Optional["DocumentModel.DocumentModel"], getattr(window, "document_model", None))
             if document_model and computation in document_model.computations:
-                InspectComputationDialog(typing.cast("DocumentController.DocumentController", window), computation)
+                open_inspect_computation_dialog(typing.cast("DocumentController.DocumentController", window), computation)
 
 
 class ComputationErrorNotificationComponentFactory(NotificationDialog.NotificationComponentFactory):

@@ -1068,7 +1068,7 @@ class DocumentController(Window.Window):
 
     def export_files(self, display_items: typing.Sequence[DisplayItem.DisplayItem]) -> None:
         if len(display_items) > 0:
-            ExportDialog.ExportDialog(self.ui, self, display_items)
+            self.show_dialog(ExportDialog.ExportDialog, lambda: ExportDialog.ExportDialog(self.ui, self, display_items).window)
 
     def export_svg_file(self, ui_settings: UISettings.UISettings, display_item: DisplayItem.DisplayItem, display_shape: Geometry.IntSize, path: pathlib.Path) -> None:
         drawing_context = DisplayPanel.get_drawing_context_for_export(ui_settings, display_item, display_shape, 96, 72)
@@ -1100,7 +1100,7 @@ class DocumentController(Window.Window):
             self.ui.save_rgba_data_to_file(rgba_data, str(path), image_format)
 
     def export_display(self, display_item: DisplayItem.DisplayItem) -> None:
-        ExportDialog.ExportDisplayDialog(self, display_item)
+        self.show_dialog(ExportDialog.ExportDisplayDialog, lambda: ExportDialog.ExportDisplayDialog(self, display_item).window, key=display_item)
 
 
     # this method creates a task. it is thread safe.
@@ -1111,9 +1111,8 @@ class DocumentController(Window.Window):
         return task_context_manager
 
     def open_preferences(self) -> None:
-        if self.app and not self.app.is_dialog_type_open(PreferencesDialog.PreferencesDialog):
-            preferences_dialog = PreferencesDialog.PreferencesDialog(self.ui, self.app)
-            preferences_dialog.show()
+        if app := self.app:
+            app.show_dialog(PreferencesDialog.PreferencesDialog, lambda: PreferencesDialog.PreferencesDialog(self.ui, app))
 
     def new_console_dialog(self) -> None:
         console_dialog = ConsoleDialog.ConsoleDialog(self)
@@ -1143,14 +1142,14 @@ class DocumentController(Window.Window):
             if len(computations) > 1:
                 def handle_selection(computation: typing.Optional[Symbolic.Computation]) -> None:
                     if computation:
-                        ComputationPanel.InspectComputationDialog(self, computation)
+                        ComputationPanel.open_inspect_computation_dialog(self, computation)
 
                 Dialog.pose_select_item_pop_up(computations, handle_selection,
                                                window=self, current_item=0,
                                                item_getter=operator.attrgetter("label"))
                 return
             elif len(computations) == 1:
-                ComputationPanel.InspectComputationDialog(self, computations[0])
+                ComputationPanel.open_inspect_computation_dialog(self, computations[0])
                 return
         Notification.notify(Notification.Notification("nion.inspector.no-target", "\N{WARNING SIGN} Edit Computation",
                                                       "No associated computation",
@@ -1160,14 +1159,11 @@ class DocumentController(Window.Window):
         if not data_item:
             data_item = self.selected_data_item
         if data_item:
-            recorder_dialog = RecorderPanel.RecorderDialog(self, data_item)
-            recorder_dialog.show()
+            self.show_dialog(RecorderPanel.RecorderDialog, lambda: RecorderPanel.RecorderDialog(self, data_item), key=data_item)
 
     def open_project_item(self, item: typing.Any) -> None:
-        # open the project dialog if not open already and select the object corresponding to or containing the item.
-        if not getattr(self, "_project_items_dialog", None):
-            self.perform_action("window.project_items_dialog")
-        # get the dialog again, which may have been opened
+        # open the project items dialog, or bring it to the front, and select the object corresponding to or containing the item.
+        self.perform_action("window.project_items_dialog")
         project_items_dialog = typing.cast(typing.Optional[ProjectItemsDialog.ProjectItemsDialog], getattr(self, "_project_items_dialog", None))
         if project_items_dialog:
             project_items_dialog.open_project_item(item)
@@ -3365,7 +3361,7 @@ class GenerateDataAction(Window.Action):
 
     def invoke(self, context: Window.ActionContext) -> Window.ActionResult:
         window = typing.cast(DocumentController, context.window)
-        dialog = GeneratorDialog.GenerateDataDialog(window)
+        window.show_dialog(GeneratorDialog.GenerateDataDialog, lambda: GeneratorDialog.GenerateDataDialog(window).window)
         return Window.ActionResult(Window.ActionStatus.FINISHED)
 
 

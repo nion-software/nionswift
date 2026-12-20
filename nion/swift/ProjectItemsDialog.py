@@ -233,10 +233,6 @@ class ProjectItemsDialog(Declarative.WindowHandler):
                                              DataModel.Workspace, _("Workspace"), "name"),
         )
 
-        # close any previous list dialog associated with the window
-        previous_window = getattr(document_controller, f"_{self.dialog_id}_dialog", None)
-        if isinstance(previous_window, ProjectItemsDialog):
-            previous_window.close_window()
         setattr(document_controller, f"_{self.dialog_id}_dialog", self)
 
         self.__entity_browser_component = EntityBrowser.make_entity_browser_component(items)
@@ -265,7 +261,7 @@ class ProjectItemsDialog(Declarative.WindowHandler):
 
 
 def make_project_items_dialog(document_controller: DocumentController.DocumentController) -> None:
-    ProjectItemsDialog(document_controller)
+    document_controller.show_dialog(ProjectItemsDialog, lambda: ProjectItemsDialog(document_controller).window)
 
 
 """
