@@ -40,6 +40,39 @@ class TestNotificationDialogClass(unittest.TestCase):
             finally:
                 notification.dismiss()
 
+    def test_closing_dialog_keeps_notifications(self) -> None:
+        with TestContext.create_memory_context() as test_context:
+            app = test_context.create_application()
+            app.initialize(load_plug_ins=False)
+            notification = Notification.Notification("test.notification", "Task", "Title", "Text")
+            try:
+                Notification.notify(notification)
+                app.periodic()
+                notification_dialog = NotificationDialog.notification_dialog
+                assert notification_dialog
+                notification_dialog.close_window()
+                NotificationDialog.open_notification_dialog()
+                reopened_dialog = NotificationDialog.notification_dialog
+                assert reopened_dialog
+                self.assertIn(notification, reopened_dialog.notifications.items, "closing the notifications dialog loses its notifications")
+                self.assertEqual(1, reopened_dialog.stack_index.value, "the reopened notifications dialog says there are no notifications")
+            finally:
+                notification.dismiss()
+
+    def test_notification_dismissed_before_shown_does_not_appear(self) -> None:
+        with TestContext.create_memory_context() as test_context:
+            app = test_context.create_application()
+            app.initialize(load_plug_ins=False)
+            notification = Notification.Notification("test.notification", "Task", "Title", "Text")
+            try:
+                Notification.notify(notification)
+                notification.dismiss()
+                app.periodic()
+                self.assertNotIn(notification, NotificationDialog._notifications.items, "a dismissed notification stays in the notifications dialog")
+            finally:
+                # remove the notification from the list if the dismissal was missed, so that later tests don't see it.
+                NotificationDialog.notification_dismissed(notification)
+
 
 if __name__ == '__main__':
     logging.getLogger().setLevel(logging.DEBUG)

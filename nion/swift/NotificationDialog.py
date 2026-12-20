@@ -2,7 +2,8 @@
 
 Watches notification sources for new notifications.
 
-The notification dialog is a global resource, shared between windows.
+The notification dialog is a global resource, shared between windows. A notification stays in it until it is dismissed;
+closing the dialog only hides the notifications, and opening it again shows them.
 
 Notifications are constructed and posted via the Notification module.
 
@@ -118,8 +119,8 @@ class NotificationDialog(Declarative.WindowHandler):
 
         self.app = app
 
-        notifications = ListModel.ListModel[Notification.Notification]()
-        stack_index = Model.PropertyModel[int](0)
+        notifications = _notifications
+        stack_index = Model.PropertyModel[int](1 if len(notifications.items) > 0 else 0)
 
         self.notifications = notifications
         self.stack_index = stack_index
@@ -129,8 +130,9 @@ class NotificationDialog(Declarative.WindowHandler):
             if len(notifications.items) == 0:
                 self.window.request_close()
 
-        self.__notification_inserted_listener = self.notifications.item_inserted_event.listen(notification_changed)
-        self.__notification_removed_listener = self.notifications.item_removed_event.listen(notification_changed)
+        # the list outlives the dialog, so the dialog releases these listeners when it closes.
+        self.__notification_inserted_listener: Event.EventListener | None = self.notifications.item_inserted_event.listen(notification_changed)
+        self.__notification_removed_listener: Event.EventListener | None = self.notifications.item_removed_event.listen(notification_changed)
 
         u = Declarative.DeclarativeUI()
         # the Dismiss All row sits above the scroll area so that a long list doesn't scroll it out of sight.
@@ -167,6 +169,8 @@ class NotificationDialog(Declarative.WindowHandler):
     def close(self) -> None:
         global notification_dialog
         notification_dialog = None
+        self.__notification_inserted_listener = None
+        self.__notification_removed_listener = None
         super().close()
 
     def handle_dismiss_all(self, widget: Declarative.UIWidget) -> None:
@@ -188,12 +192,15 @@ class NotificationDialog(Declarative.WindowHandler):
         return None
 
 
-# the dialog, the notifications in it and their dismiss listeners are confined to the main thread; a notification may be posted or dismissed on any thread.
+# the dialog, the list of notifications and their dismiss listeners are confined to the main thread; a notification may be posted or dismissed on any thread.
 notification_dialog: typing.Optional[NotificationDialog] = None
 
 _notification_sources: typing.List[Notification.NotificationSourceLike] = list()
 _notification_source_listeners: typing.List[Event.EventListener] = list()
-_notification_dismiss_listeners: typing.List[Event.EventListener] = list()
+
+# the notifications which are not yet dismissed, whether or not the dialog is open, and the listener for each dismissal.
+_notifications = ListModel.ListModel[Notification.Notification]()
+_notification_dismiss_listeners: dict[Notification.Notification, Event.EventListener] = dict()
 
 
 def queue_notification_dismissed(notification: Notification.Notification) -> None:
@@ -205,21 +212,20 @@ def queue_notification_dismissed(notification: Notification.Notification) -> Non
 
 
 def notification_dismissed(notification: Notification.Notification) -> None:
-    notifications = notification_dialog.notifications if notification_dialog else None
-    if notifications:
-        index = list(notifications.items).index(notification)
-        _notification_dismiss_listeners.pop(index).close()
-        notifications.remove_item(index)
+    _notification_dismiss_listeners.pop(notification, None)
+    if notification in _notifications.items:
+        _notifications.remove_item(list(_notifications.items).index(notification))
 
 
 def append_notification(notification: Notification.Notification) -> None:
     def append_notification_on_main_thread(notification: Notification.Notification) -> None:
         with Process.audit("append_notification"):
+            # skip a notification which was dismissed before this call ran, since nothing would remove it from the list later.
+            if not any(notification in notification_source.notifications for notification_source in _notification_sources):
+                return
             open_notification_dialog()
-            _notification_dismiss_listeners.append(notification.dismiss_event.listen(functools.partial(queue_notification_dismissed, notification)))
-            notifications = notification_dialog.notifications if notification_dialog else None
-            if notifications:
-                notifications.append_item(notification)
+            _notification_dismiss_listeners[notification] = notification.dismiss_event.listen(functools.partial(queue_notification_dismissed, notification))
+            _notifications.append_item(notification)
 
     if _app and _app.event_loop:
         _app.event_loop.call_soon_threadsafe(append_notification_on_main_thread, notification)
