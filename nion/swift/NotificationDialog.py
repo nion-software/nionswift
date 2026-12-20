@@ -52,10 +52,13 @@ class CharButtonConstructor:
         if d_type == "notification_char_button":
             text = d["text"]
             canvas_item = CanvasItem.TextButtonCanvasItem(text)
-            canvas_item.text_font = "normal 13px serif"
+            canvas_item.text_font = d.get("font", "normal 13px serif")
+            if text_color := d.get("color"):
+                canvas_item.text_color = text_color
             canvas_item.padding = Geometry.IntSize(canvas_item.padding.height, 0)
             canvas_item.size_to_content(ui.get_font_metrics)
-            widget = ui.create_canvas_widget(properties={"height": canvas_item.sizing.preferred_height, "width": canvas_item.sizing.preferred_width})
+            size = canvas_item.intrinsic_size or Geometry.IntSize()
+            widget = ui.create_canvas_widget(properties={"height": size.height, "width": size.width})
             widget.canvas_item.add_canvas_item(canvas_item)
             if handler:
                 Declarative.connect_name(widget, d, handler)
@@ -95,6 +98,7 @@ class NotificationHandler(Declarative.Handler):
                 ),
                 u.create_divider(orientation="horizontal"),
                 spacing=4,
+                margin_top=1,
             ),
         )
 
@@ -129,27 +133,32 @@ class NotificationDialog(Declarative.WindowHandler):
         self.__notification_removed_listener = self.notifications.item_removed_event.listen(notification_changed)
 
         u = Declarative.DeclarativeUI()
-        main_column = u.create_scroll_area(
-            u.create_column(
-                u.create_stack(
-                    u.create_column(
-                        u.create_label(text=_("No notifications.")),
-                        u.create_stretch(),
-                    ),
-                    u.create_column(
-                        u.create_column(items="notifications.items", item_component_id="notification", spacing=6),
-                        u.create_stretch(),
-                    ),
-                    current_index="@binding(stack_index.value)"
+        # the Dismiss All row sits above the scroll area so that a long list doesn't scroll it out of sight.
+        main_column = u.create_column(
+            u.create_stack(
+                u.create_column(
+                    u.create_label(text=_("No notifications.")),
+                    u.create_stretch(),
+                    margin=8,
                 ),
-                u.create_stretch(),
-                spacing=8,
-                margin=8,
+                u.create_column(
+                    u.create_row(u.create_stretch(), {"type": "notification_char_button", "text": _("Dismiss All"), "font": "normal 12px", "color": "#3366CC", "on_clicked": "handle_dismiss_all"}, margin_horizontal=8, margin_top=4, margin_bottom=2),
+                    u.create_divider(orientation="horizontal", border_color="#E8E8E8"),
+                    u.create_scroll_area(
+                        u.create_column(
+                            u.create_column(items="notifications.items", item_component_id="notification"),
+                            u.create_stretch(),
+                            margin_horizontal=8,
+                            margin_bottom=8,
+                        ),
+                        horizontal_scroll_bar_policy="off",
+                        vertical_scroll_bar_policy="on",
+                    ),
+                ),
+                current_index="@binding(stack_index.value)"
             ),
-            horizontal_scroll_bar_policy="off",
-            vertical_scroll_bar_policy="on",
             width=480,
-            min_height = 260,
+            min_height=260,
         )
 
         window = u.create_window(main_column, title=_("Notifications"), window_style="tool")
@@ -159,6 +168,10 @@ class NotificationDialog(Declarative.WindowHandler):
         global notification_dialog
         notification_dialog = None
         super().close()
+
+    def handle_dismiss_all(self, widget: Declarative.UIWidget) -> None:
+        for notification in list(self.notifications.items):
+            notification.dismiss()
 
     def create_handler(self, component_id: str, container: typing.Any = None, item: typing.Any = None, **kwargs: typing.Any) -> typing.Optional[Declarative.HandlerLike]:
         # this is called to construct contained declarative component handlers within this handler.
