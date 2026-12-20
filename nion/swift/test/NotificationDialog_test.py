@@ -8,6 +8,8 @@ import unittest
 from nion.swift import NotificationDialog
 from nion.swift.model import Notification
 from nion.swift.test import TestContext
+from nion.ui import Dialog
+from nion.ui import TestUI
 
 
 class TestNotificationDialogClass(unittest.TestCase):
@@ -72,6 +74,30 @@ class TestNotificationDialogClass(unittest.TestCase):
             finally:
                 # remove the notification from the list if the dismissal was missed, so that later tests don't see it.
                 NotificationDialog.notification_dismissed(notification)
+
+    def test_notification_raises_open_dialog_without_taking_focus(self) -> None:
+        with TestContext.create_memory_context() as test_context:
+            app = test_context.create_application()
+            app.initialize(load_plug_ins=False)
+            first_notification = Notification.Notification("test.notification", "Task", "First", "Text")
+            second_notification = Notification.Notification("test.notification", "Task", "Second", "Text")
+            other_dialog = Dialog.ToolDialog(app.ui, "Other", app=app)
+            try:
+                Notification.notify(first_notification)
+                app.periodic()
+                notification_dialog = NotificationDialog.notification_dialog
+                assert notification_dialog
+                # the user works in another floating window, such as the console, which opens in front of the notifications.
+                other_dialog.show()
+                Notification.notify(second_notification)
+                app.periodic()
+                window_order = typing.cast(TestUI.UserInterface, app.ui).window_order
+                self.assertIs(notification_dialog.window._document_window, window_order.front_window, "a new notification leaves the open notifications dialog behind another window")
+                self.assertTrue(other_dialog.is_active_window, "a new notification takes keyboard focus from the window where the user is working")
+            finally:
+                other_dialog.request_close()
+                first_notification.dismiss()
+                second_notification.dismiss()
 
 
 if __name__ == '__main__':

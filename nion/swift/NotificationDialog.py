@@ -227,7 +227,10 @@ def append_notification(notification: Notification.Notification) -> None:
             # skip a notification which was dismissed before this call ran, since nothing would remove it from the list later.
             if not any(notification in notification_source.notifications for notification_source in _notification_sources):
                 return
-            if not notification_dialog:
+            if notification_dialog:
+                # raise the open dialog, but leave keyboard focus in the window where the user is working.
+                notification_dialog.window.raise_window()
+            else:
                 open_notification_dialog()
             _notification_dismiss_listeners[notification] = notification.dismiss_event.listen(functools.partial(queue_notification_dismissed, notification))
             _notifications.append_item(notification)
