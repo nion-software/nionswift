@@ -733,9 +733,7 @@ class Application(UIApplication.BaseApplication):
         return True
 
     def open_project_manager(self) -> None:
-        if not self.is_dialog_type_open(ProjectPanel.ProjectDialog):
-            project_dialog = ProjectPanel.ProjectDialog(self.ui, self)
-            project_dialog.show()
+        self.show_dialog(ProjectPanel.ProjectDialog, lambda: ProjectPanel.ProjectDialog(self.ui, self))
 
     def open_project_window(self, project_reference: Profile.ProjectReference, update_last_project_reference: bool = True) -> DocumentController.DocumentController:
         assert self.__profile
@@ -1046,8 +1044,7 @@ class Application(UIApplication.BaseApplication):
         return info
 
     def show_about_box(self, parent_window: UIWindow.Window) -> None:
-        about_dialog = AboutDialog(self.ui, parent_window, self.version_str)
-        about_dialog.show()
+        self.show_dialog(AboutDialog, lambda: AboutDialog(self.ui, parent_window, self.version_str))
 
     def execute_command_list(
             self,
@@ -1246,9 +1243,12 @@ class NewProjectAction(UIWindow.Action):
             self.set_string_property(context, "directory", new_directory)
             context.application.execute_action(self.action_id, context, invoked_from=UIWindow.ActionOrigin.DIALOG, invoked_from_id="new_project")
 
-        NameProjectDialog(application.ui, application, directory, project_name=project_title,
-                          accept_fn=handle_create_clicked, dialog_name="New Project", choose_directory_visible=True,
-                          check_name_available_fn=NewProjectAction.check_project_name_is_available, parent_window=context.window)
+        def create_dialog() -> UIWindow.Window:
+            return NameProjectDialog(application.ui, application, directory, project_name=project_title,
+                                     accept_fn=handle_create_clicked, dialog_name="New Project", choose_directory_visible=True,
+                                     check_name_available_fn=NewProjectAction.check_project_name_is_available, parent_window=context.window).window
+
+        (context.window or application).show_dialog(NameProjectDialog, create_dialog)
 
         return UIWindow.ActionResult(UIWindow.ActionStatus.FINISHED)
 
@@ -1366,10 +1366,15 @@ class RenameProjectAction(UIWindow.Action):
             context.application.execute_action(self.action_id, context, invoked_from=UIWindow.ActionOrigin.DIALOG, invoked_from_id="rename_project")
 
         directory = project_reference.path.parent.as_posix()
-        NameProjectDialog(application.ui, application, directory, project_name=project_reference.path.stem,
-                          accept_fn=handle_rename_clicked, dialog_name="Rename Project", choose_directory_visible=False,
-                          check_name_available_fn=RenameProjectAction.check_project_name_is_available, parent_window=context.window,
-                          current_name=project_reference.path.stem)
+
+        def create_dialog() -> UIWindow.Window:
+            return NameProjectDialog(application.ui, application, directory, project_name=project_reference.path.stem,
+                                     accept_fn=handle_rename_clicked, dialog_name="Rename Project", choose_directory_visible=False,
+                                     check_name_available_fn=RenameProjectAction.check_project_name_is_available, parent_window=context.window,
+                                     current_name=project_reference.path.stem).window
+
+        # the key gives each project its own rename dialog.
+        (context.window or application).show_dialog(NameProjectDialog, create_dialog, key=project_reference)
         return UIWindow.ActionResult(UIWindow.ActionStatus.FINISHED)
 
 

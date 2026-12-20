@@ -248,6 +248,7 @@ class ExportDialog(Declarative.Handler):
         dialog.add_button(_("Cancel"), self.cancel)
         self.__export_button = dialog.add_button(_("Export"), handle_export_clicked)
         dialog.show()
+        self.window = dialog
 
         # manually update export button since it is not part of the declarative setup
         # the logic is still in the model.
@@ -1184,9 +1185,9 @@ class ExportDisplayDialog:
         self.__format_model = ExportFormatModel(document_controller.ui)
         self.__model = ExportSizeModel(display_item, self.__units_model, self.__format_model.effective_ppi)
         self.__handler = ExportDisplayHandler(self.__model, self.__format_model, document_controller.ui.get_font_metrics)
-        self.__init_ui()
+        self.window = self.__init_ui()
 
-    def __init_ui(self) -> None:
+    def __init_ui(self) -> Dialog.ActionDialog:
         u = Declarative.DeclarativeUI()
         dialog = typing.cast(Dialog.ActionDialog, Declarative.construct(
             self.__document_controller.ui,
@@ -1199,6 +1200,7 @@ class ExportDisplayDialog:
         dialog.add_button(_("Cancel"), self.__cancel_clicked)
         dialog.add_button(_("Export"), self.__ok_clicked)
         dialog.show()
+        return dialog
 
     def __ok_clicked(self) -> bool:
         pixel_shape = self.__model.pixel_shape

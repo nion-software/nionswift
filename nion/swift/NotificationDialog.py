@@ -166,6 +166,10 @@ class NotificationDialog(Declarative.WindowHandler):
         window = u.create_window(main_column, title=_("Notifications"), window_style="tool")
         self.run(window, app=app, persistent_id="notification_dialog")
 
+        # record the open dialog for the module functions which use it.
+        global notification_dialog
+        notification_dialog = self
+
     def close(self) -> None:
         global notification_dialog
         notification_dialog = None
@@ -223,7 +227,8 @@ def append_notification(notification: Notification.Notification) -> None:
             # skip a notification which was dismissed before this call ran, since nothing would remove it from the list later.
             if not any(notification in notification_source.notifications for notification_source in _notification_sources):
                 return
-            open_notification_dialog()
+            if not notification_dialog:
+                open_notification_dialog()
             _notification_dismiss_listeners[notification] = notification.dismiss_event.listen(functools.partial(queue_notification_dismissed, notification))
             _notifications.append_item(notification)
 
@@ -257,12 +262,11 @@ _app: Application.BaseApplication | None = None
 
 
 def open_notification_dialog() -> None:
-    global notification_dialog
-    if not notification_dialog and _app:
-        notification_dialog = NotificationDialog(_app)
+    if app := _app:
+        app.show_dialog(NotificationDialog, lambda: NotificationDialog(app).window)
 
 
 def close_notification_dialog() -> None:
     global notification_dialog
     if notification_dialog:
-        notification_dialog.close()
+        notification_dialog.window.request_close()
