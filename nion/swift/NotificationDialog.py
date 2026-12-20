@@ -20,6 +20,7 @@ from __future__ import annotations
 # standard libraries
 import functools
 import gettext
+import threading
 import typing
 
 # third party libraries
@@ -174,11 +175,20 @@ class NotificationDialog(Declarative.WindowHandler):
         return None
 
 
+# the dialog, the notifications in it and their dismiss listeners are confined to the main thread; a notification may be posted or dismissed on any thread.
 notification_dialog: typing.Optional[NotificationDialog] = None
 
 _notification_sources: typing.List[Notification.NotificationSourceLike] = list()
 _notification_source_listeners: typing.List[Event.EventListener] = list()
 _notification_dismiss_listeners: typing.List[Event.EventListener] = list()
+
+
+def queue_notification_dismissed(notification: Notification.Notification) -> None:
+    # handle a dismissal from another thread on the main thread.
+    if threading.current_thread() != threading.main_thread() and _app and _app.event_loop:
+        _app.event_loop.call_soon_threadsafe(notification_dismissed, notification)
+    else:
+        notification_dismissed(notification)
 
 
 def notification_dismissed(notification: Notification.Notification) -> None:
@@ -190,16 +200,16 @@ def notification_dismissed(notification: Notification.Notification) -> None:
 
 
 def append_notification(notification: Notification.Notification) -> None:
-    async def append_notification_async(notification: Notification.Notification) -> None:
+    def append_notification_on_main_thread(notification: Notification.Notification) -> None:
         with Process.audit("append_notification"):
             open_notification_dialog()
-            _notification_dismiss_listeners.append(notification.dismiss_event.listen(functools.partial(notification_dismissed, notification)))
+            _notification_dismiss_listeners.append(notification.dismiss_event.listen(functools.partial(queue_notification_dismissed, notification)))
             notifications = notification_dialog.notifications if notification_dialog else None
             if notifications:
                 notifications.append_item(notification)
 
     if _app and _app.event_loop:
-        _app.event_loop.create_task(append_notification_async(notification))
+        _app.event_loop.call_soon_threadsafe(append_notification_on_main_thread, notification)
 
 
 def component_registered(component: Registry._ComponentType, component_types: typing.Set[str]) -> None:
