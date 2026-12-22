@@ -44,6 +44,7 @@ from nion.swift.model import ImportExportManager
 from nion.swift.model import NDataHandler
 from nion.swift.model import Persistence
 from nion.swift.model import Profile
+from nion.swift.model import Project
 from nion.swift.model import StorageHandler
 from nion.swift.model import Symbolic
 from nion.swift.test import TestContext
@@ -959,9 +960,13 @@ class TestStorageClass(unittest.TestCase):
             properties["version"] = FileStorageSystem.PROJECT_VERSION + 1
             properties["removed_items"] = {"items": [{"type": "data_item", "uuid": data_item_uuid, "modified": modified, "until": "close"}]}
             project_path.write_text(json.dumps(properties))
-            document_model = profile_context.create_document_model(auto_close=False)
-            with document_model.ref():
-                pass
+            # the profile refuses to open the project, so read it directly.
+            storage_system = FileStorageSystem.make_index_project_storage_system(project_path)
+            storage_system.load_properties()
+            storage_system.normalize_project_data_path()
+            with contextlib.closing(Project.Project(storage_system)) as project:
+                project.prepare_read_project()
+                project.read_project()
             self.assertTrue(file_path.exists())
             self.assertEqual(data_item_uuid, json.loads(project_path.read_text())["removed_items"]["items"][0]["uuid"])
 
@@ -6420,6 +6425,44 @@ class TestStorageClass(unittest.TestCase):
                 app.exit()
                 app.deinitialize()
 
+    def test_startup_does_not_change_newer_project(self) -> None:
+        with create_temp_profile_context() as profile_context:
+            project_path = make_newer_project(profile_context)
+            profile = profile_context.create_profile()
+            profile.read_profile()
+            profile.last_project_reference = profile.project_references[0].uuid
+            file_contents = read_file_contents(project_path.parent)
+            app = Application.Application(TestUI.UserInterface(), set_global=False)
+            app._set_profile_for_test(profile)
+            app.initialize(load_plug_ins=False)
+            try:
+                app.start(profile=profile)
+                self.assertIsNone(get_document_controller(app))
+                self.assertEqual(file_contents, read_file_contents(project_path.parent))
+            finally:
+                # closing the error message opens the Choose Project window.
+                while app.windows:
+                    app.windows[0].request_close()
+                app._set_profile_for_test(None)
+                app.exit()
+                app.deinitialize()
+
+    def test_opening_newer_project_raises_version_error(self) -> None:
+        # the application shows the reason for this error.
+        with create_memory_profile_context() as profile_context:
+            profile = profile_context.create_profile(add_project=False)
+            project_reference = TestContext.add_project_memory(profile, load=False, d={"version": FileStorageSystem.PROJECT_VERSION + 1})
+            with self.assertRaises(FileStorageSystem.ProjectVersionNewerError):
+                profile.read_project(project_reference)
+
+    def test_newer_project_does_not_need_upgrade(self) -> None:
+        # a version which isn't a number is treated as newer, and must not stop the profile from listing the project.
+        for version in (FileStorageSystem.PROJECT_VERSION + 1, "4"):
+            with self.subTest(version=version), create_memory_profile_context() as profile_context:
+                profile = profile_context.create_profile(add_project=False)
+                project_reference = TestContext.add_project_memory(profile, load=False, d={"version": version})
+                self.assertEqual("invalid", project_reference.project_state)
+
     def test_rename_project_action_after_cancel_renames_newly_opened_project(self) -> None:
         """Test that cancelling the rename dialog does not leave the action targeting that project after switching projects."""
         with create_temp_profile_context() as profile_context:
@@ -6454,6 +6497,32 @@ def get_document_controller(app: Application.Application) -> DocumentController.
         if isinstance(window, DocumentController.DocumentController):
             return window
     return None
+
+
+def make_newer_project(profile_context: TestContext.FileProfileContext) -> pathlib.Path:
+    """Make a closed project of a newer version, and return the path of its index file.
+
+    The project has a data item with a duplicate data file, and a file in its trash folder.
+    """
+    document_model = profile_context.create_document_model(auto_close=False)
+    with document_model.ref():
+        data_item = DataItem.DataItem(numpy.ones((5, 7)))
+        document_model.append_data_item(data_item)
+        file_path = pathlib.Path(data_item._test_get_file_path())
+        project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
+    trash_path = project_path.with_name(project_path.stem + " Data") / "trash"
+    trash_path.mkdir()
+    shutil.copyfile(file_path, trash_path / file_path.name)
+    shutil.copyfile(file_path, file_path.with_name("data_DUPLICATE.ndata"))
+    properties = json.loads(project_path.read_text())
+    properties["version"] = FileStorageSystem.PROJECT_VERSION + 1
+    project_path.write_text(json.dumps(properties))
+    return project_path
+
+
+def read_file_contents(directory: pathlib.Path) -> typing.Mapping[pathlib.Path, bytes]:
+    """Return the contents of each file in the directory and its subdirectories, by path."""
+    return {file_path: file_path.read_bytes() for file_path in directory.rglob("*") if file_path.is_file()}
 
 
 if __name__ == '__main__':

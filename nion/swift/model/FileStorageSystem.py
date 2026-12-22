@@ -100,6 +100,18 @@ class ProjectDataMissingError(Exception):
         self.project_data_path = project_data_path
 
 
+class ProjectVersionNewerError(Exception):
+    """Raised when a project's version is newer than the version which this release writes, as is_newer_project_version decides.
+
+    project_path is the project's path, and project_version is the version from its index file.
+    """
+
+    def __init__(self, project_path: pathlib.Path, project_version: object) -> None:
+        super().__init__(f"Project {project_path} has version {project_version}. This release can't open a project of a version newer than {PROJECT_VERSION}.")
+        self.project_path = project_path
+        self.project_version = project_version
+
+
 class ReaderInfo:
     def __init__(self,
                  properties: PersistentDictType,
@@ -170,6 +182,15 @@ class MigrationWriter(typing.Protocol):
     def _migrate_data_item(self, reader_info: ReaderInfo, index: int, count: int) -> typing.Optional[ReaderInfo]: ...
 
     def _migrate_library_properties(self, library_properties: PersistentDictType, reader_info_list: typing.List[ReaderInfo]) -> None: ...
+
+
+def is_newer_project_version(project_version: object) -> bool:
+    """Return whether the version from a project's index file is newer than the version which this release writes.
+
+    A project with no version, where project_version is None, isn't newer.
+    """
+    # the index file can hold any value. every release has written an integer, so any other value counts as newer.
+    return project_version is not None and (not isinstance(project_version, int) or project_version > PROJECT_VERSION)
 
 
 def migrate_to_latest(source_project_storage_system: MigrationReader,

@@ -289,10 +289,11 @@ class Project(Persistence.PersistentObject):
         project_uuid = self.project_uuid
         project_version = self.project_version
         if project_uuid is not None and project_version is not None:
-            if project_version  == FileStorageSystem.PROJECT_VERSION:
+            if project_version == FileStorageSystem.PROJECT_VERSION:
                 return "loaded" if self.__has_been_read else "unloaded"
-            else:
+            elif not FileStorageSystem.is_newer_project_version(project_version):
                 return "needs_upgrade"
+        # the project has no uuid or version, or has a newer version, which this release can't read or upgrade.
         return "invalid"
 
     @property

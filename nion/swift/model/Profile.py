@@ -162,8 +162,9 @@ class ProjectReference(Persistence.PersistentObject):
         The profile context is used during testing. The project storage settings, if any, are given to the project's
         storage.
 
-        Raises FileStorageSystem.ProjectDataMissingError, as ProjectStorageSystem.check_project_data describes, without
-        loading the project.
+        Raises FileStorageSystem.ProjectVersionNewerError if the project's version is newer than the version which this
+        release writes, and FileStorageSystem.ProjectDataMissingError, as ProjectStorageSystem.check_project_data
+        describes, without loading the project.
         """
         if not self.project:  # the project from the document model
             project: typing.Optional[Project.Project] = None
@@ -172,6 +173,11 @@ class ProjectReference(Persistence.PersistentObject):
             project_storage_system = self.make_storage(profile_context, project_storage_settings)
             if project_storage_system:
                 project_storage_system.load_properties()
+                # a project of an older version isn't refused, since migrating one in place starts from the loaded project.
+                project_version = project_storage_system.storage_version
+                if FileStorageSystem.is_newer_project_version(project_version):
+                    project_storage_system.close()
+                    raise FileStorageSystem.ProjectVersionNewerError(self.path, project_version)
                 project_storage_system.normalize_project_data_path()
                 try:
                     project_storage_system.check_project_data()
