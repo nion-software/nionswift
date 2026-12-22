@@ -135,3 +135,5 @@ To copy a project under a new name, name the copied data folder with the base na
 Recovery
 --------
 If you lose your index file or it becomes corrupt, the data in the project may still be recoverable. Contact us to proceed.
+
+When a project's data folder holds two files of one data item, e.g. after you copy a file in the data folder or a file sync makes a conflict copy, Nion Swift loads one of them and moves the other to the same place in a folder beside the data folder, e.g. 'Sample Data Duplicates'. The log names both files. To use the other file, quit Nion Swift and move it back in place of the one it loaded. Nion Swift doesn't rename or copy this folder with the project, so move or delete it yourself.
