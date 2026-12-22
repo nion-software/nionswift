@@ -340,6 +340,9 @@ class FolderProjectReference(ProjectReference):
              "project_data_folders": [str(target_data_path.stem)]})
         target_project_path.write_text(target_project_data_json, "utf-8")
         with contextlib.closing(FileStorageSystem.make_index_project_storage_system(target_project_path)) as new_storage_system:
+            # find the data folder of the new project, so that the migrated data items are written into it.
+            new_storage_system.load_properties()
+            new_storage_system.normalize_project_data_path()
             FileStorageSystem.migrate_to_latest(
                 typing.cast(FileStorageSystem.MigrationReader, project_storage_system),
                 typing.cast(FileStorageSystem.MigrationWriter, new_storage_system)
