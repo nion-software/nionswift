@@ -4364,6 +4364,26 @@ class TestStorageClass(unittest.TestCase):
             profile.read_project(new_project_reference)
             self.assertEqual("loaded", new_project_reference.project_state)
 
+    def test_upgrade_keeps_data_items(self) -> None:
+        with create_temp_profile_context() as profile_context:
+            # construct a library of an earlier release with one data item.
+            library_path = profile_context.projects_dir / "Nion Swift Workspace.nslib"
+            data_path = profile_context.projects_dir / "Nion Swift Data"
+            library_path.write_text(json.dumps({"uuid": str(uuid.uuid4()), "version": 0}), "utf-8")
+            data_source_dict = {"uuid": str(uuid.uuid4()), "type": "buffered-data-source", "displays": [{"uuid": str(uuid.uuid4())}],
+                                "data_dtype": str(numpy.dtype(numpy.uint32)), "data_shape": (8, 8)}
+            data_item_dict = {"uuid": str(uuid.uuid4()), "version": 9, "data_sources": [data_source_dict]}
+            file_handler_factory = profile_context._file_handler_factories[0]
+            handler = file_handler_factory.make(pathlib.Path(data_path, "File").with_suffix(file_handler_factory.get_extension()))
+            with contextlib.closing(handler):
+                handler.write_properties(data_item_dict, DateTime.utcnow())
+                handler.write_data(numpy.zeros((8, 8), numpy.uint32), DataAndMetadata.DataDescriptor(False, 0, 2), DateTime.utcnow())
+            profile = profile_context.create_profile()
+            project_reference = profile.add_project_folder(profile_context.projects_dir)
+            new_project_reference = profile.upgrade(project_reference)
+            profile.read_project(new_project_reference)
+            self.assertEqual(1, len(new_project_reference.document_model.data_items))
+
     def test_writing_properties_with_numpy_float32_succeeds(self):
         with create_temp_profile_context() as profile_context:
             document_model = profile_context.create_document_model(auto_close=False)
