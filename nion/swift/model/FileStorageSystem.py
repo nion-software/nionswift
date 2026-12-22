@@ -1135,9 +1135,8 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         project_data_folder_paths.append(project_data_folder_path)
         if project_data_folder_path.exists():
             existing_project_data_folder_paths.append(project_data_folder_path)
-        # now check for any folders listed in the properties
-        properties, errors = self.get_combined_properties()
-        for project_data_folder in properties.get("project_data_folders", list()):
+        # now check for any folders listed in the properties of the index file
+        for project_data_folder in self.get_properties().get("project_data_folders", list()):
             project_data_folder_path = pathlib.Path(project_data_folder)
             if not project_data_folder_path.is_absolute():
                 project_data_folder_path = self.__project_path.parent / project_data_folder_path
