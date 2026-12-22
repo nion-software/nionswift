@@ -6175,7 +6175,6 @@ class TestStorageClass(unittest.TestCase):
             project_data_json = json.dumps({"version": FileStorageSystem.PROJECT_VERSION, "uuid": str(project_uuid), "project_data_folders": ["ExistingProject Data"]})
             project_path.write_text(project_data_json, "utf-8")
             storage_system = FileStorageSystem.make_index_project_storage_system(project_path)
-            storage_system.load_properties()  # No actual data is saved so the project storage data path has to be populated by manually calling this
             storage_system.rename_project("new_name")
             self.assertTrue((profile_context.projects_dir / "new_name Data").is_dir())
 
@@ -6189,7 +6188,6 @@ class TestStorageClass(unittest.TestCase):
             project_data_json = json.dumps({"version": FileStorageSystem.PROJECT_VERSION, "uuid": str(project_uuid), "project_data_folders": ["ExistingProject Data"]})
             project_path.write_text(project_data_json, "utf-8")
             storage_system = FileStorageSystem.make_index_project_storage_system(project_path)
-            storage_system.load_properties()  # No actual data is saved so the project storage data path has to be populated by manually calling this
             storage_system.rename_project("new_name")
             new_project_path = profile_context.projects_dir / "new_name.nsproj"
             with new_project_path.open("r") as fp:
