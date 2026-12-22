@@ -222,7 +222,7 @@ class ProjectReference(Persistence.PersistentObject):
         """Read the project UUID without loading entire project."""
         project_storage_system = self.make_storage(profile_context, project_storage_settings)
         if project_storage_system:
-            # read only the project's properties, since reading the data folder deletes files, and a project which needs upgrade isn't loaded next.
+            # read only the project's properties, since the uuid doesn't need the properties of every data file.
             with contextlib.closing(project_storage_system):
                 project_storage_system.load_properties()
                 return project_storage_system.storage_uuid

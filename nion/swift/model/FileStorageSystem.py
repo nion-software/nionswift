@@ -671,6 +671,10 @@ class ProjectStorageSystem(PersistentStorageSystem):
         super().__init__()
         self.__storage_adapter_map: typing.Dict[uuid.UUID, DataItemStorageAdapter] = dict()
 
+        # the files which the last read found to repair. the main thread reads and repairs, so these need no lock.
+        self.__incomplete_storage_handlers: list[StorageHandler.StorageHandler] = list()
+        self.__duplicate_storage_handlers: list[tuple[StorageHandler.StorageHandler, uuid.UUID]] = list()
+
     def close(self) -> None:
         for storage_adapter in self.__storage_adapter_map.values():
             storage_adapter.close()
@@ -738,6 +742,18 @@ class ProjectStorageSystem(PersistentStorageSystem):
 
     @abc.abstractmethod
     def _delete_incomplete_storage_handler(self, storage_handler: StorageHandler.StorageHandler) -> None: ...
+
+    def repair_data_files(self) -> None:
+        """Delete the incomplete data files and the other files of data items which the last read found.
+
+        Call it after reading the items of a project of this version.
+        """
+        incomplete_storage_handlers, self.__incomplete_storage_handlers = self.__incomplete_storage_handlers, list()
+        duplicate_storage_handlers, self.__duplicate_storage_handlers = self.__duplicate_storage_handlers, list()
+        for storage_handler in incomplete_storage_handlers:
+            self._delete_incomplete_storage_handler(storage_handler)
+        for storage_handler, data_item_uuid in duplicate_storage_handlers:
+            self._delete_duplicate_storage_handler(storage_handler, data_item_uuid)
 
     # for migration
 
@@ -807,9 +823,12 @@ class ProjectStorageSystem(PersistentStorageSystem):
     def get_combined_properties(self) -> typing.Tuple[PersistentDictType, typing.Sequence[Persistence.ReaderError]]:
         """Read data items from the data reference handler and return as a dict.
 
-        The dict may contain keys for data_items, display_items, data_structures, connections, and computations.
+        The dict may contain keys for data_items, display_items, data_structures, connections, and computations. The read
+        deletes no file, and records the files for repair_data_files.
         """
         storage_handlers = self._find_storage_handlers()
+        self.__incomplete_storage_handlers = list()
+        self.__duplicate_storage_handlers = list()
 
         reader_info_list = list()
         reader_error_list = list()
@@ -830,15 +849,15 @@ class ProjectStorageSystem(PersistentStorageSystem):
             except StorageHandler.IncompleteDataFileError:
                 # a file marked incomplete holds no saved data, and no version of nionswift loads it.
                 storage_handler.close()
-                self._delete_incomplete_storage_handler(storage_handler)
+                self.__incomplete_storage_handlers.append(storage_handler)
             except Exception as e:
                 # a file which cannot be read is closed and left in place.
                 storage_handler.close()
                 reader_error_list.append(Persistence.ReaderError(storage_handler.reference, e, traceback.extract_stack()))
 
         # a data item with more than one file of the version this reads takes its properties and its data from one of
-        # them; the others are closed and deleted. a file of another version is never chosen over one of this version,
-        # and never deleted.
+        # them; the others are closed and recorded for repair_data_files. a file of another version is never chosen over
+        # one of this version, and never deleted.
         reader_infos_by_uuid: dict[uuid.UUID, list[ReaderInfo]] = dict()
         for reader_info in reader_info_list:
             if reader_info.properties.get("version", 0) == DataItem.DataItem.writer_version:
@@ -851,7 +870,7 @@ class ProjectStorageSystem(PersistentStorageSystem):
                 if reader_info is not chosen_reader_info:
                     logging.getLogger("loader").warning(f"Data item {data_item_uuid} has another data file {reader_info.identifier}; using {chosen_reader_info.identifier}.")
                     reader_info.storage_handler.close()
-                    self._delete_duplicate_storage_handler(reader_info.storage_handler, data_item_uuid)
+                    self.__duplicate_storage_handlers.append((reader_info.storage_handler, data_item_uuid))
         # a file of another version stays associated with its data item, as before, unless the data item has a file of
         # this version. then it is closed and left in place.
         for reader_info in reader_info_list:

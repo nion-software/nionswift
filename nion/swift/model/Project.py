@@ -420,6 +420,9 @@ class Project(Persistence.PersistentObject):
                 self._get_persistent_property("filter_id").set_value(properties.get("filter_id", None))
                 self._get_persistent_property("data_item_references").set_value(properties.get("data_item_references", dict()))
                 self._get_persistent_property("mapped_items").set_value(properties.get("mapped_items", list()))
+                # only a project of this version repairs its data folder, since an earlier release may still use the
+                # data folder of another.
+                self.__storage_system.repair_data_files()
                 self.__has_been_read = True
                 if self.__cache:
                     self.__cache.retain_thumbnails({display_item.uuid for display_item in self.display_items})
