@@ -74,6 +74,8 @@ Loading a project of this version raises `ProjectDataMissingError` when none of 
 
 ### Loading
 
+The profile reads the index file first, and refuses to open a project whose project version is newer than the one this nionswift writes, or isn't an integer. The lists of projects show it as a newer version, and opening it shows a message which asks the user to update Nion Swift. Opening it would load none of its items, and would then write the index file and empty the `trash` folder of its data folder.
+
 At load the storage reads the properties of every data file in the data folder, except files in the `trash` folder and files whose names begin with ".", and the project skips its removed data items (see Removing and restoring). Every `.h5` file is read as an HDF5 data file, and an `.ndata` file is read as an ndata data file if it is a zip which holds `data.npy`, `metadata.json` or both, and nothing else. A file whose properties or uuid cannot be read is reported as a reader error, closed and left in place. Data items are loaded from the files of the version this nionswift writes, in order of their creation time.
 
 Reading the data folder deletes and moves no file. After a project of this version reads its items, the storage repairs the data folder: it deletes the files marked incomplete, since their writes didn't finish, and moves aside the other files of a data item with several, as the next paragraph describes. A project of another version isn't repaired, since an earlier release may still use its data folder. Listing a project, opening it with File > Open Project... and finding its data folder read only the index file.

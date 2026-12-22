@@ -696,6 +696,11 @@ class Application(UIApplication.BaseApplication):
         message = _("Unable to open the project, since this data folder is missing:")
         self.__show_project_error_dialog(_("Error Opening Project"), f"{message}\n{error.project_data_path}", completion_fn=self.show_choose_project_dialog)
 
+    def __show_project_version_newer_dialog(self, project_path: pathlib.Path) -> None:
+        # tell the user to update, since the project isn't damaged, and then let the user choose a project.
+        message = _("Unable to open the project, since a newer version of Nion Swift saved it. Update Nion Swift to open it.")
+        self.__show_project_error_dialog(_("Error Opening Project"), f"{message}\n{project_path}", completion_fn=self.show_choose_project_dialog)
+
     def __open_default_project(self, profile_dir: typing.Optional[pathlib.Path], is_created: bool) -> bool:
         # if the default project is known, open it.
         # if it fails, ask the user to select another project.
@@ -720,6 +725,9 @@ class Application(UIApplication.BaseApplication):
                 document_controller = self.open_project_window(project_reference, update_last_project_reference)
             except FileStorageSystem.ProjectDataMissingError as e:
                 self.__show_project_data_missing_dialog(e)
+                return True
+            except FileStorageSystem.ProjectVersionNewerError as e:
+                self.__show_project_version_newer_dialog(e.project_path)
                 return True
             except Exception:
                 import traceback
@@ -806,6 +814,8 @@ class Application(UIApplication.BaseApplication):
                         project_title += " " + _("(NEEDS UPGRADE)")
                     elif project_reference.project_state == "missing":
                         project_title += " " + _("(MISSING)")
+                    elif FileStorageSystem.is_newer_project_version(project_reference.project_version):
+                        project_title += " " + _("(NEWER VERSION)")
                     elif project_reference.project_state != "unloaded" or project_reference.project_version != FileStorageSystem.PROJECT_VERSION:
                         project_title += " " + _("(UNREADABLE)")
                     return project_title
@@ -980,6 +990,8 @@ class Application(UIApplication.BaseApplication):
                     project_title += " " + _("(NEEDS UPGRADE)")
                 elif project_reference.project_state == "missing":
                     project_title += " " + _("(MISSING)")
+                elif FileStorageSystem.is_newer_project_version(project_reference.project_version):
+                    project_title += " " + _("(NEWER VERSION)")
                 elif project_reference.project_state != "unloaded" or project_reference.project_version != FileStorageSystem.PROJECT_VERSION:
                     project_title += " " + _("(UNREADABLE)")
                 if menu_action := window.add_action_to_main_menu(menu, "project.open_recent", title=project_title, parameters={"project_reference_uuid": str(project_reference.uuid)}):
@@ -1023,6 +1035,8 @@ class Application(UIApplication.BaseApplication):
                                            _("This project needs to be upgraded to work with this version."),
                                            ok_text=_("Upgrade"),
                                            completion_fn=handle_upgrade)
+            elif FileStorageSystem.is_newer_project_version(project_reference.project_version):
+                self.__show_project_version_newer_dialog(project_reference.path)
             else:
                 self.__show_project_error_dialog(_("Error Opening Project"), _("Unable to open project."), completion_fn=self.show_choose_project_dialog)
 
@@ -1034,6 +1048,8 @@ class Application(UIApplication.BaseApplication):
             self.open_project_window(project_reference)
         except FileStorageSystem.ProjectDataMissingError as e:
             self.__show_project_data_missing_dialog(e)
+        except FileStorageSystem.ProjectVersionNewerError as e:
+            self.__show_project_version_newer_dialog(e.project_path)
         except Exception:
             self.__show_project_error_dialog(_("Error Opening Project"), _("Unable to open project."), completion_fn=self.show_choose_project_dialog)
 
