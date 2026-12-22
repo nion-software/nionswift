@@ -738,13 +738,13 @@ class ProjectStorageSystem(PersistentStorageSystem):
     def _is_storage_handler_named_for_data_item(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> bool: ...
 
     @abc.abstractmethod
-    def _delete_duplicate_storage_handler(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> None: ...
+    def _set_aside_duplicate_storage_handler(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> None: ...
 
     @abc.abstractmethod
     def _delete_incomplete_storage_handler(self, storage_handler: StorageHandler.StorageHandler) -> None: ...
 
     def repair_data_files(self) -> None:
-        """Delete the incomplete data files and the other files of data items which the last read found.
+        """Delete the incomplete data files, and set aside the other files of data items, which the last read found.
 
         Call it after reading the items of a project of this version.
         """
@@ -753,7 +753,7 @@ class ProjectStorageSystem(PersistentStorageSystem):
         for storage_handler in incomplete_storage_handlers:
             self._delete_incomplete_storage_handler(storage_handler)
         for storage_handler, data_item_uuid in duplicate_storage_handlers:
-            self._delete_duplicate_storage_handler(storage_handler, data_item_uuid)
+            self._set_aside_duplicate_storage_handler(storage_handler, data_item_uuid)
 
     # for migration
 
@@ -1326,9 +1326,32 @@ class FileProjectStorageSystem(ProjectStorageSystem):
     def _is_storage_handler_named_for_data_item(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> bool:
         return pathlib.Path(storage_handler.reference).stem == self.__get_data_file_stem(data_item_uuid)
 
-    def _delete_duplicate_storage_handler(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> None:
-        # a file which cannot be deleted stays in place; the next load chooses the same file over it again.
-        self.__delete_data_file_at_load(pathlib.Path(storage_handler.reference), reason=f"another file of data item {data_item_uuid} chosen")
+    def _set_aside_duplicate_storage_handler(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> None:
+        # move the file to the duplicates folder beside the data folder, which no release reads, so that the user can
+        # recover it. a file which cannot be moved stays in place; the next load chooses the same file over it again. a
+        # refused move leaves the folders which it made, and a data folder on another volume than its parent refuses
+        # every move.
+        file_path = pathlib.Path(storage_handler.reference)
+        assert self.__project_data_path is not None
+        if not self.__project_data_path.name:
+            # a data folder at the root of a volume has no folder beside it.
+            logging.getLogger("loader").warning(f"Unable to move data file {file_path}, since the data folder is the root of a volume.")
+            return
+        duplicates_path = self.__project_data_path.with_name(self.__project_data_path.name + " Duplicates")
+        target_file_path = duplicates_path / file_path.relative_to(self.__project_data_path)
+        suffix_number = 2
+        while target_file_path.exists():
+            target_file_path = target_file_path.with_name(f"{file_path.stem} {suffix_number}{file_path.suffix}")
+            suffix_number += 1
+        try:
+            StorageHandler.move_data_file(file_path, target_file_path, reason=f"another file of data item {data_item_uuid} chosen, at load")
+            logging.getLogger("loader").warning(f"Moved data file {file_path} to {target_file_path}.")
+        except FileNotFoundError:
+            # a file which another program moved or deleted since the read leaves nothing to move.
+            data_files_logger.debug("data file already gone: %s, data item %s, at load", file_path, data_item_uuid)
+        except OSError as e:
+            logging.getLogger("loader").warning(f"Unable to move data file {file_path} ({e}).")
+            data_files_logger.debug("data file move at load refused: %s, data item %s, error %s", file_path, data_item_uuid, e)
 
     def _delete_incomplete_storage_handler(self, storage_handler: StorageHandler.StorageHandler) -> None:
         # a file which cannot be deleted stays in place for the next load.
@@ -1696,7 +1719,7 @@ class MemoryProjectStorageSystem(ProjectStorageSystem):
     def _is_storage_handler_named_for_data_item(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> bool:
         return storage_handler.reference == str(data_item_uuid)
 
-    def _delete_duplicate_storage_handler(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> None:
+    def _set_aside_duplicate_storage_handler(self, storage_handler: StorageHandler.StorageHandler, data_item_uuid: uuid.UUID) -> None:
         # memory storage keeps the duplicate entry; each load chooses the same entry over it.
         pass
 

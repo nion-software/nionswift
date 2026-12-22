@@ -976,8 +976,8 @@ class TestStorageClass(unittest.TestCase):
                 project_path = pathlib.Path(document_model._project.project_storage_system.project_path)
             with contextlib.closing(NDataHandler.NDataHandler(file_path)) as ndata_handler:
                 properties = ndata_handler.read_properties()
-            # the removed data item has an older duplicate, which a refused delete leaves, and a file of a later data
-            # item version.
+            # the removed data item has an older copy, which the load moves aside, and a file of a later data item
+            # version.
             stale_file_path = file_path.with_name("data_STALE.ndata")
             later_file_path = file_path.with_name("data_LATER.ndata")
             for other_file_path, other_properties in ((stale_file_path, properties | {"modified": "2000-01-01T00:00:00"}), (later_file_path, properties | {"version": DataItem.DataItem.writer_version + 1})):
@@ -4941,7 +4941,7 @@ class TestStorageClass(unittest.TestCase):
             with document_model.ref():
                 self.assertEqual(len(document_model.data_items), 1)
 
-    def test_loading_duplicate_hdf5_files_keeps_one_whose_delete_is_refused(self):
+    def test_loading_duplicate_hdf5_files_keeps_one_whose_move_is_refused(self):
         item_data = numpy.random.default_rng(56).random((5, 6, 7)).astype(numpy.float32)
         copy_data = item_data + 100.0
         # a large format size of 0 stores any data in HDF5.
@@ -4964,8 +4964,8 @@ class TestStorageClass(unittest.TestCase):
                 properties["metadata"] = {"source": "copy"}
                 properties["modified"] = (datetime.datetime.fromisoformat(properties["modified"]) - datetime.timedelta(days=1)).isoformat()
                 dataset.attrs["properties"] = json.dumps(properties)
-            # the load's delete of the older copy is refused. Windows refuses to delete a file which is open, and macOS and
-            # Linux refuse to delete a file in a read-only folder, but not an open one.
+            # the load's move of the older copy is refused. Windows refuses to move a file which is open, and macOS and
+            # Linux refuse to move a file out of a read-only folder, but not an open one.
             with contextlib.ExitStack() as exit_stack:
                 if sys.platform == "win32":
                     exit_stack.enter_context(open(copy_file_path, "rb"))
@@ -4983,6 +4983,42 @@ class TestStorageClass(unittest.TestCase):
                         self.assertEqual(item_file_path, pathlib.Path(data_item._test_get_file_path()))
                         data_file_paths = {file_path for file_path in data_folder.rglob("*") if file_path.is_file()}
                         self.assertEqual({item_file_path, copy_file_path}, data_file_paths)
+
+    def test_loading_duplicate_data_file_moves_it_beside_data_folder(self) -> None:
+        with create_temp_profile_context() as profile_context:
+            data_folder = profile_context.projects_dir / "Project Data"
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((8, 8), numpy.uint32)))
+                item_file_path = pathlib.Path(document_model.data_items[0]._test_get_file_path())
+            # copy the item's file in the data folder, as a user might in a file manager.
+            copy_file_path = item_file_path.with_name(item_file_path.stem + " copy" + item_file_path.suffix)
+            shutil.copyfile(item_file_path, copy_file_path)
+            copy_bytes = copy_file_path.read_bytes()
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                self.assertEqual(1, len(document_model.data_items))
+            moved_file_path = profile_context.projects_dir / "Project Data Duplicates" / copy_file_path.relative_to(data_folder)
+            self.assertFalse(copy_file_path.exists())
+            self.assertEqual(copy_bytes, moved_file_path.read_bytes())
+
+    def test_loading_second_duplicate_of_same_name_keeps_both(self) -> None:
+        with create_temp_profile_context() as profile_context:
+            data_folder = profile_context.projects_dir / "Project Data"
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.ones((8, 8), numpy.uint32)))
+                item_file_path = pathlib.Path(document_model.data_items[0]._test_get_file_path())
+            # copy the item's file twice under the same name, with a load after each copy.
+            copy_file_path = item_file_path.with_name(item_file_path.stem + " copy" + item_file_path.suffix)
+            for _ in range(2):
+                shutil.copyfile(item_file_path, copy_file_path)
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    self.assertEqual(1, len(document_model.data_items))
+            moved_file_path = profile_context.projects_dir / "Project Data Duplicates" / copy_file_path.relative_to(data_folder)
+            second_moved_file_path = moved_file_path.with_name(copy_file_path.stem + " 2" + copy_file_path.suffix)
+            self.assertEqual({moved_file_path, second_moved_file_path}, {file_path for file_path in moved_file_path.parent.iterdir()})
 
     def test_loading_two_hdf5_files_for_one_data_item_takes_properties_and_data_from_newer_copy(self):
         item_data = numpy.random.default_rng(51).random((5, 6, 7)).astype(numpy.float32)
