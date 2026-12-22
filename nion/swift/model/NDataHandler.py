@@ -529,7 +529,7 @@ class NDataHandlerFactory(StorageHandler.StorageHandlerFactoryLike):
         """Return whether the given absolute file path is a ndata file."""
         if file_path.endswith(".ndata") and os.path.exists(file_path):
             try:
-                with open(file_path, "r+b") as fp:
+                with open(file_path, "rb") as fp:
                     local_files, dir_files, eocd = parse_zip(fp)
                     contains_data = b"data.npy" in dir_files
                     contains_metadata = b"metadata.json" in dir_files
