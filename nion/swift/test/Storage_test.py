@@ -4404,6 +4404,26 @@ class TestStorageClass(unittest.TestCase):
             self.assertTrue(file_path.exists())
             self.assertTrue(copy_file_path.exists())
 
+    def test_opening_project_needing_upgrade_keeps_its_data_files(self) -> None:
+        with create_temp_profile_context() as profile_context:
+            # construct a project of an earlier release whose data folder holds a data file and a copy of it.
+            project_path = profile_context.projects_dir / "Earlier.nsproj"
+            data_path = profile_context.projects_dir / "Earlier Data"
+            project_path.write_text(json.dumps({"uuid": str(uuid.uuid4()), "version": FileStorageSystem.PROJECT_VERSION_0_14}), "utf-8")
+            data_item_dict = {"type": "data-item", "uuid": str(uuid.uuid4()), "version": DataItem.DataItem.writer_version}
+            file_handler_factory = profile_context._file_handler_factories[0]
+            file_path = (data_path / "File").with_suffix(file_handler_factory.get_extension())
+            handler = file_handler_factory.make(file_path)
+            with contextlib.closing(handler):
+                handler.write_properties(data_item_dict, DateTime.utcnow())
+                handler.write_data(numpy.zeros((8, 8), numpy.uint32), DataAndMetadata.DataDescriptor(False, 0, 2), DateTime.utcnow())
+            copy_file_path = file_path.with_name(file_path.stem + " copy" + file_path.suffix)
+            shutil.copyfile(file_path, copy_file_path)
+            profile = profile_context.create_profile()
+            profile.open_project(project_path)
+            self.assertTrue(file_path.exists())
+            self.assertTrue(copy_file_path.exists())
+
     def test_writing_properties_with_numpy_float32_succeeds(self):
         with create_temp_profile_context() as profile_context:
             document_model = profile_context.create_document_model(auto_close=False)
