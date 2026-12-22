@@ -76,6 +76,8 @@ Loading a project of this version raises `ProjectDataMissingError` when none of 
 
 At load the storage reads the properties of every data file in the data folder, except files in the `trash` folder and files whose names begin with ".", and the project skips its removed data items (see Removing and restoring). Every `.h5` file is read as an HDF5 data file, and an `.ndata` file is read as an ndata data file if it is a zip which holds `data.npy`, `metadata.json` or both, and nothing else. A file marked incomplete is deleted, since its write didn't finish. A file whose properties or uuid cannot be read is reported as a reader error, closed and left in place. Data items are loaded from the files of the version this nionswift writes, in order of their creation time.
 
+Only a load reads the data folder. Listing a project, opening it with File > Open Project... and finding its data folder read only the index file. Reading the data folder deletes the other files of a data item with several and files marked incomplete, and a project which needs upgrade isn't loaded, so an earlier release may still use its data folder.
+
 When a data item matches more than one file of the data item version this nionswift writes, it takes its properties and its data from the one with the highest generation, then the newest `modified` in its properties, then the one named for the data item, then the first by path. The others are deleted. A file which cannot be deleted is reported on the `loader` log. A file of another data item version is never chosen and never deleted, since it may be the only copy another version of nionswift reads. A data item whose files are all of another version is not loaded.
 
 ### Threads
