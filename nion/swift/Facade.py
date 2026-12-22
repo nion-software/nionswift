@@ -41,6 +41,8 @@ import copy
 import datetime
 import functools
 import gettext
+import http
+import inspect
 import logging
 import numbers
 import pathlib
@@ -68,6 +70,7 @@ from nion.swift.model import DataItem as DataItemModule
 from nion.swift.model import DataStructure as DataStructureModule
 from nion.swift.model import DisplayItem as DisplayItemModule
 from nion.swift.model import DocumentModel as DocumentModelModule
+from nion.swift.model import Feature
 from nion.swift.model import Graphics
 from nion.swift.model import HardwareSource as HardwareSourceModule
 from nion.swift.model import ImportExportManager
@@ -769,10 +772,25 @@ class Graphic(metaclass=SharedInstance):
         """
         self.__graphic.graphic_id = value
 
+    def __get_graphic_property(self, name: str) -> property:
+        # a graphic property is a public property which a class of the graphics model defines, rather than one of the
+        # persistence classes on which the graphics model builds.
+        if not name.startswith("_"):
+            for graphic_class in type(self.__graphic).__mro__:
+                if name in vars(graphic_class):
+                    member = vars(graphic_class)[name]
+                    if isinstance(member, property) and graphic_class.__module__ == Graphics.__name__:
+                        return member
+                    break
+        raise AttributeError(f"'{type(self.__graphic).__name__}' has no graphic property '{name}'")
+
     def get_property(self, property: str) -> typing.Any:
+        self.__get_graphic_property(property)
         return getattr(self.__graphic, property)
 
     def set_property(self, property: str, value: typing.Any) -> None:
+        if self.__get_graphic_property(property).fset is None:
+            raise AttributeError(f"graphic property '{property}' is read-only")
         setattr(self.__graphic, property, value)
 
     def mask_xdata_with_shape(self, shape: DataAndMetadata.ShapeType) -> DataAndMetadata.DataAndMetadata:
@@ -930,7 +948,7 @@ class DataItem(metaclass=SharedInstance):
                "set_dimensional_calibrations", "metadata", "set_metadata", "has_metadata_value", "get_metadata_value",
                "set_metadata_value", "delete_metadata_value", "data_and_metadata", "set_data_and_metadata", "regions",
                "graphics", "display", "add_point_region", "add_rectangle_region", "add_ellipse_region",
-               "add_line_region", "add_interval_region", "add_channel_region", "remove_region", "mask_xdata"]
+               "add_line_region", "add_interval_region", "add_channel_region", "remove_region", "mask_xdata", "data_item_to_svg"]
 
     def __init__(self, data_item: DataItemModule.DataItem) -> None:
         self.__data_item = data_item
@@ -3774,11 +3792,10 @@ import base64
 import functools
 import io
 import pickle
+import xmlrpc.server
 
 from nion.data import Calibration
 from nion.data import DataAndMetadata
-
-from xmlrpc.server import SimpleXMLRPCServer
 
 all_classes = API_1, Application, DataGroup, DataItem, Display, DisplayPanel, DocumentWindow, HardwareSource, Instrument, Library, Graphic
 class_names: typing.Dict[typing.Type[typing.Any], str] = {API_1: "API"}
@@ -3806,9 +3823,25 @@ class Pickler(pickle.Pickler):
 
 
 class Unpickler(pickle.Unpickler):
+    # the classes and functions which nionlib's arguments need: numpy's arrays, scalars and data types, complex numbers,
+    # sets, slices, UUIDs and dates. a client with numpy 1 names numpy's functions in numpy.core rather than numpy._core.
+    allowed_globals: frozenset[tuple[str, str]] = frozenset({
+        ("builtins", "bytearray"), ("builtins", "complex"), ("builtins", "frozenset"), ("builtins", "set"), ("builtins", "slice"),
+        ("datetime", "date"), ("datetime", "datetime"), ("datetime", "time"), ("datetime", "timedelta"), ("datetime", "timezone"),
+        ("numpy", "dtype"), ("numpy", "ndarray"),
+        ("numpy._core.multiarray", "_reconstruct"), ("numpy._core.multiarray", "scalar"), ("numpy._core.numeric", "_frombuffer"),
+        ("numpy.core.multiarray", "_reconstruct"), ("numpy.core.multiarray", "scalar"), ("numpy.core.numeric", "_frombuffer"),
+        ("uuid", "UUID"),
+    })
+
     def __init__(self, file: typing.Any, api: API_1) -> None:
         super().__init__(file)
         self.__api = api
+
+    def find_class(self, module_name: str, global_name: str) -> typing.Any:
+        if (module_name, global_name) not in Unpickler.allowed_globals:
+            raise pickle.UnpicklingError(f"unsupported argument type '{module_name}.{global_name}'")
+        return super().find_class(module_name, global_name)
 
     def persistent_load(self, pid: typing.Any) -> typing.Any:
         type_tag, d = pid
@@ -3817,6 +3850,10 @@ class Unpickler(pickle.Unpickler):
                 return self.__api.resolve_api_object_specifier(d)
         for struct in all_structs:
             if type_tag == struct_names.get(struct, struct.__name__):
+                # load the array of extended data with this unpickler first, so that from_rpc_dict loads only the types
+                # which this unpickler accepts.
+                if struct is DataAndMetadata.DataAndMetadata and d and "data" in d:
+                    Unpickler(io.BytesIO(base64.b64decode(d["data"].encode('utf-8'))), self.__api).load()
                 return getattr(struct, "from_rpc_dict")(d)
 
         # Always raises an error if you cannot return the correct object.
@@ -3848,39 +3885,80 @@ def queued(method: typing.Any) -> typing.Any:
     return queued
 
 
-def call_threadsafe_method(api: API_1, pickled_object: typing.Any, method_name: str, pickled_args: str, pickled_kwargs: str) -> str:
+def _check_released_member(target: typing.Any, name: str, is_member_kind: typing.Callable[[typing.Any], bool]) -> None:
+    """Raise AttributeError unless the target is an API object whose class releases name as a member of the kind is_member_kind accepts."""
+    member = inspect.getattr_static(type(target), name, None)
+    if not isinstance(target, all_classes) or name not in getattr(type(target), "release") or not is_member_kind(member):
+        raise AttributeError(f"'{type(target).__name__}' object has no released member '{name}' of this kind")
+
+
+# return whether the member is a property with a setter.
+def _is_settable_property(member: typing.Any) -> bool:
+    return isinstance(member, property) and member.fset is not None
+
+
+def _call_method(api: API_1, pickled_object: typing.Any, method_name: str, pickled_args: str, pickled_kwargs: str, threadsafe_only: bool) -> str:
     object = Unpickler(io.BytesIO(base64.b64decode(pickled_object.encode('utf-8'))), api).load()
+    _check_released_member(object, method_name, inspect.isfunction)
+    if threadsafe_only and method_name not in getattr(type(object), "threadsafe", list()):
+        raise AttributeError(f"'{type(object).__name__}' object has no threadsafe method '{method_name}'")
     args = Unpickler(io.BytesIO(base64.b64decode(pickled_args.encode('utf-8'))), api).load()
     kwargs = Unpickler(io.BytesIO(base64.b64decode(pickled_kwargs.encode('utf-8'))), api).load()
     result = getattr(object, method_name)(*args, **kwargs)
     return Pickler.pickle(result)
 
 
+def call_threadsafe_method(api: API_1, pickled_object: typing.Any, method_name: str, pickled_args: str, pickled_kwargs: str) -> str:
+    # this function runs on the server's thread, so it calls only a method which its class declares threadsafe.
+    return _call_method(api, pickled_object, method_name, pickled_args, pickled_kwargs, threadsafe_only=True)
+
+
 @queued
 def call_method(api: API_1, pickled_object: typing.Any, method_name: str, pickled_args: str, pickled_kwargs: str) -> str:
-    return call_threadsafe_method(api, pickled_object, method_name, pickled_args, pickled_kwargs)
+    return _call_method(api, pickled_object, method_name, pickled_args, pickled_kwargs, threadsafe_only=False)
 
 
 @queued
 def get_property(api: API_1, pickled_object: typing.Any, name: str) -> str:
     object = Unpickler(io.BytesIO(base64.b64decode(pickled_object.encode('utf-8'))), api).load()
+    _check_released_member(object, name, lambda member: isinstance(member, property))
     return Pickler.pickle(getattr(object, name))
 
 
 @queued
 def set_property(api: API_1, pickled_object: typing.Any, name: str, pickled_value: str) -> None:
     object = Unpickler(io.BytesIO(base64.b64decode(pickled_object.encode('utf-8'))), api).load()
+    _check_released_member(object, name, _is_settable_property)
     value = Unpickler(io.BytesIO(base64.b64decode(pickled_value.encode('utf-8'))), api).load()
     setattr(object, name, value)
 
 
-def runOnThread(api: API_1) -> None:
-    server = SimpleXMLRPCServer(("localhost", 8199), allow_none=True, logRequests=False)
+class NionLibRequestHandler(xmlrpc.server.SimpleXMLRPCRequestHandler):
+    """Handle a request from a nionlib client, and refuse one in a form which nionlib does not send."""
+
+    def do_POST(self) -> None:
+        # nionlib sends XML through the loopback address, with no Origin header.
+        port = typing.cast(tuple[str, int], self.server.server_address)[1]
+        host = self.headers.get("Host", str()).lower()
+        is_xml = self.headers.get_content_type() == "text/xml"
+        if host not in (f"127.0.0.1:{port}", f"localhost:{port}") or "Origin" in self.headers or not is_xml:
+            self.send_error(http.HTTPStatus.FORBIDDEN)
+            return
+        super().do_POST()
+
+
+def create_server(api: API_1, server_address: tuple[str, int]) -> xmlrpc.server.SimpleXMLRPCServer:
+    """Return a server bound to server_address which gives nionlib clients access to the API."""
+    server = xmlrpc.server.SimpleXMLRPCServer(server_address, requestHandler=NionLibRequestHandler, allow_none=True, logRequests=False)
     server.register_function(functools.partial(call_method, api), "call_method")
     server.register_function(functools.partial(call_threadsafe_method, api), "call_threadsafe_method")
     server.register_function(functools.partial(get_property, api), "get_property")
     server.register_function(functools.partial(set_property, api), "set_property")
-    server.serve_forever()
+    return server
+
+
+def runOnThread(api: API_1) -> None:
+    create_server(api, ("localhost", 8199)).serve_forever()
 
 
 # this will be called when Facade is imported. this allows the plug-in manager access to the api_broker.
@@ -3888,8 +3966,16 @@ def runOnThread(api: API_1) -> None:
 def initialize() -> None:
     PlugInManager.register_api_broker_fn(get_api)
 
+
+# the feature which lets nionlib clients connect, off unless the user enables it in the Features preferences.
+nionlib_feature_id = "feature.nionlib"
+Feature.FeatureManager().add_feature(Feature.Feature(nionlib_feature_id, _("Connections from nionlib scripts (takes effect after a restart)."), False))
+
+
 def start_server() -> None:
-    api = get_api(version="1", ui_version="1")
-    thread = threading.Thread(target=runOnThread, args=(api, ))
-    thread.daemon = True
-    thread.start()
+    """Start the server for nionlib clients on a thread, if the nionlib feature is enabled."""
+    if Feature.FeatureManager().is_feature_enabled(nionlib_feature_id):
+        api = get_api(version="1", ui_version="1")
+        thread = threading.Thread(target=runOnThread, args=(api, ))
+        thread.daemon = True
+        thread.start()
