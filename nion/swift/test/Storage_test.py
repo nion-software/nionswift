@@ -9,6 +9,7 @@ import logging
 import os
 import pathlib
 import shutil
+import stat
 import sys
 import threading
 import time
@@ -1215,6 +1216,26 @@ class TestStorageClass(unittest.TestCase):
                         project_path.parent.chmod(0o555)
                         exit_stack.callback(project_path.parent.chmod, 0o755)
             self.assertFalse(file_path.exists())
+
+    def test_load_reads_read_only_ndata_file(self) -> None:
+        with create_temp_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                data_item = DataItem.DataItem(numpy.ones((5, 7)))
+                document_model.append_data_item(data_item)
+                file_path = pathlib.Path(data_item._test_get_file_path())
+            with contextlib.ExitStack() as exit_stack:
+                # make the file read-only, as a user can, and restore its permissions afterwards, since Windows refuses to
+                # delete a read-only file.
+                file_mode = stat.S_IMODE(file_path.stat().st_mode)
+                file_path.chmod(stat.S_IREAD)
+                exit_stack.callback(file_path.chmod, file_mode)
+                if os.access(file_path, os.W_OK):
+                    self.skipTest("This process can write to a read-only file, as root can.")
+                document_model = profile_context.create_document_model(auto_close=False)
+                with document_model.ref():
+                    self.assertEqual(1, len(document_model.data_items))
+                    self.assertTrue(numpy.array_equal(numpy.ones((5, 7)), document_model.data_items[0].data))
 
     def test_file_format_adjusts_to_data_size(self):
         with create_temp_profile_context(large_format_size=256) as profile_context:
