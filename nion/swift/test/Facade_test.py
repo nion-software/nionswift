@@ -1,11 +1,20 @@
 # standard libraries
+import base64
+import concurrent.futures
+import contextlib
+import datetime
+import http.client
 import io
 import pathlib
+import pickle
 import sys
 import tempfile
+import threading
 import typing
 import unittest
+import uuid
 import weakref
+import xmlrpc.client
 
 # third party libraries
 import numpy
@@ -26,6 +35,9 @@ from nion.ui import Declarative
 from nion.ui import UserInterface
 from nion.utils import Converter
 from nion.utils import Geometry
+from nionlib import Classes as NionLibClasses
+from nionlib import Pickler as NionLibPickler
+from nionlib import Structs as NionLibStructs
 
 
 Facade.initialize()
@@ -84,6 +96,51 @@ class ArrayBackedDatasetIOHandlerDelegate:
 
     def can_write_data_and_metadata(self, data_metadata: DataAndMetadata.DataMetadata, extension: str) -> bool:
         return False
+
+
+@contextlib.contextmanager
+def serve_nionlib(api: Facade.API_1) -> typing.Iterator[int]:
+    """Run the nionlib server for the API on a loopback port of its own on a thread, and yield the port."""
+    with Facade.create_server(api, ("127.0.0.1", 0)) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield server.server_address[1]
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+class FileCreatingObject:
+    """Create a file when unpickled, which shows that the server loaded the object."""
+
+    def __init__(self, file_path: pathlib.Path) -> None:
+        self.file_path = file_path
+
+    def __reduce__(self) -> tuple[typing.Callable[[pathlib.Path], None], tuple[pathlib.Path]]:
+        return pathlib.Path.touch, (self.file_path,)
+
+
+def post_file_creating_call(port: int, file_path: pathlib.Path, headers: typing.Mapping[str, str]) -> int:
+    """Send the server a call whose target object creates file_path when loaded, and return the response status."""
+    pickled_object = base64.b64encode(pickle.dumps(FileCreatingObject(file_path))).decode("utf-8")
+    body = xmlrpc.client.dumps((pickled_object, "create_calibration", pickled_object, pickled_object), "call_threadsafe_method")
+    connection = http.client.HTTPConnection("127.0.0.1", port)
+    try:
+        connection.request("POST", "/RPC2", body, dict(headers))
+        return connection.getresponse().status
+    finally:
+        connection.close()
+
+
+def call_from_client_thread[T](document_controller: DocumentController.DocumentController, fn: typing.Callable[[], T]) -> T:
+    """Return the result of fn, called on a thread of its own as a nionlib client calls, while the document controller runs the tasks queued for it."""
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(fn)
+        while not future.done():
+            document_controller.periodic()
+            concurrent.futures.wait([future], timeout=0.01)
+        return future.result()
 
 
 class TestFacadeClass(unittest.TestCase):
@@ -828,6 +885,138 @@ class TestFacadeClass(unittest.TestCase):
             self.assertIsNone(io_handler_delegate.dataset_reference())
         finally:
             io_handler_reference.close()
+
+    def test_nionlib_call_returns_result(self):
+        with create_memory_profile_context() as profile_context:
+            document_controller = profile_context.create_document_controller_with_application()
+            with serve_nionlib(Facade.get_api("~1.0", "~1.0")) as port:
+                with xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}/", allow_none=True) as proxy:
+                    nionlib_api = NionLibClasses.API(proxy, None)
+                    calibration = call_from_client_thread(document_controller, lambda: nionlib_api.create_calibration(1.0, 2.0, "nm"))
+                    self.assertEqual(2.0, calibration.scale)
+
+    def test_server_refuses_request_for_another_host(self):
+        with create_memory_profile_context() as profile_context, tempfile.TemporaryDirectory() as directory:
+            profile_context.create_document_controller_with_application()
+            file_path = pathlib.Path(directory) / "file"
+            with serve_nionlib(Facade.get_api("~1.0", "~1.0")) as port:
+                status = post_file_creating_call(port, file_path, {"Host": f"rebound.example:{port}", "Content-Type": "text/xml"})
+            self.assertEqual(403, status)
+            self.assertFalse(file_path.exists())
+
+    def test_server_refuses_request_with_origin(self):
+        with create_memory_profile_context() as profile_context, tempfile.TemporaryDirectory() as directory:
+            profile_context.create_document_controller_with_application()
+            file_path = pathlib.Path(directory) / "file"
+            with serve_nionlib(Facade.get_api("~1.0", "~1.0")) as port:
+                status = post_file_creating_call(port, file_path, {"Origin": "http://example.com", "Content-Type": "text/xml"})
+            self.assertEqual(403, status)
+            self.assertFalse(file_path.exists())
+
+    def test_server_refuses_request_with_wrong_content_type(self):
+        with create_memory_profile_context() as profile_context, tempfile.TemporaryDirectory() as directory:
+            profile_context.create_document_controller_with_application()
+            file_path = pathlib.Path(directory) / "file"
+            with serve_nionlib(Facade.get_api("~1.0", "~1.0")) as port:
+                status = post_file_creating_call(port, file_path, {"Content-Type": "text/plain"})
+            self.assertEqual(403, status)
+            self.assertFalse(file_path.exists())
+
+    def test_server_refuses_unsupported_argument_type(self):
+        with create_memory_profile_context() as profile_context, tempfile.TemporaryDirectory() as directory:
+            profile_context.create_document_controller_with_application()
+            file_path = pathlib.Path(directory) / "file"
+            with serve_nionlib(Facade.get_api("~1.0", "~1.0")) as port:
+                post_file_creating_call(port, file_path, {"Content-Type": "text/xml"})
+            self.assertFalse(file_path.exists())
+
+    def test_server_loads_nionlib_data(self):
+        with create_memory_profile_context() as profile_context:
+            profile_context.create_document_controller_with_application()
+            api = Facade.get_api("~1.0", "~1.0")
+            array = numpy.arange(16, dtype=numpy.float32).reshape(4, 4)
+            data = NionLibStructs.DataAndCalibration(lambda: array, None, None, None, dict(), None)
+            pickled_arguments = NionLibPickler.Pickler.pickle((data,))
+            loaded_data = Facade.Unpickler(io.BytesIO(base64.b64decode(pickled_arguments)), api).load()[0]
+            numpy.testing.assert_array_equal(array, loaded_data.data)
+
+    def test_server_refuses_unsupported_type_in_data(self):
+        with create_memory_profile_context() as profile_context, tempfile.TemporaryDirectory() as directory:
+            profile_context.create_document_controller_with_application()
+            api = Facade.get_api("~1.0", "~1.0")
+            file_path = pathlib.Path(directory) / "file"
+            data = NionLibStructs.DataAndCalibration(lambda: FileCreatingObject(file_path), None, None, None, dict(), None)
+            pickled_arguments = NionLibPickler.Pickler.pickle((data,))
+            with self.assertRaises(pickle.UnpicklingError):
+                Facade.Unpickler(io.BytesIO(base64.b64decode(pickled_arguments)), api).load()
+            self.assertFalse(file_path.exists())
+
+    def test_server_loads_nionlib_arguments(self):
+        with create_memory_profile_context() as profile_context:
+            profile_context.create_document_controller_with_application()
+            api = Facade.get_api("~1.0", "~1.0")
+            data = numpy.arange(16, dtype=numpy.float32).reshape(4, 4)
+            arguments = (data, data[:, ::2], data.astype(numpy.complex64), numpy.float32(1.5), 1 + 2j, slice(1, 3), {1, 2},
+                         uuid.uuid4(), datetime.datetime.now(datetime.timezone.utc))
+            pickled_arguments = NionLibPickler.Pickler.pickle(arguments)
+            loaded_arguments = Facade.Unpickler(io.BytesIO(base64.b64decode(pickled_arguments)), api).load()
+            for argument, loaded_argument in zip(arguments, loaded_arguments, strict=True):
+                numpy.testing.assert_array_equal(argument, loaded_argument)
+
+    def test_server_refuses_unreleased_method(self):
+        with create_memory_profile_context() as profile_context, tempfile.TemporaryDirectory() as directory:
+            document_controller = profile_context.create_document_controller_with_application()
+            file_path = pathlib.Path(directory) / "file"
+            script_path = pathlib.Path(directory) / "script.py"
+            script_path.write_text(f"import pathlib\npathlib.Path({str(file_path)!r}).touch()\n")
+            with serve_nionlib(Facade.get_api("~1.0", "~1.0")) as port:
+                with xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}/", allow_none=True) as proxy:
+                    nionlib_api = NionLibClasses.API(proxy, None)
+                    with self.assertRaises(xmlrpc.client.Fault):
+                        call_from_client_thread(document_controller, lambda: NionLibPickler.Unpickler.call_method(proxy, nionlib_api, "run_script", file_path=str(script_path)))
+            self.assertFalse(file_path.exists())
+
+    def test_server_refuses_setting_a_method(self):
+        with create_memory_profile_context() as profile_context:
+            document_controller = profile_context.create_document_controller_with_application()
+            document_controller.document_model.append_data_item(DataItem.DataItem(numpy.zeros((4, 4))))
+            api = Facade.get_api("~1.0", "~1.0")
+            with serve_nionlib(api) as port:
+                with xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}/", allow_none=True) as proxy:
+                    nionlib_data_item = NionLibClasses.DataItem(proxy, api.library.data_items[0].specifier.rpc_dict)
+                    with self.assertRaises(xmlrpc.client.Fault):
+                        call_from_client_thread(document_controller, lambda: NionLibPickler.Unpickler.set_property(proxy, nionlib_data_item, "set_data", None))
+
+    def test_nionlib_data_item_shows_svg(self):
+        with create_memory_profile_context() as profile_context:
+            document_controller = profile_context.create_document_controller_with_application()
+            document_controller.document_model.append_data_item(DataItem.DataItem(numpy.zeros((4, 4))))
+            api = Facade.get_api("~1.0", "~1.0")
+            with serve_nionlib(api) as port:
+                with xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}/", allow_none=True) as proxy:
+                    nionlib_data_item = NionLibClasses.DataItem(proxy, api.library.data_items[0].specifier.rpc_dict)
+                    svg = call_from_client_thread(document_controller, nionlib_data_item._repr_svg_)
+                    self.assertTrue(svg)
+
+    def test_server_refuses_threadsafe_call_of_unsafe_method(self):
+        with create_memory_profile_context() as profile_context:
+            profile_context.create_document_controller_with_application()
+            with serve_nionlib(Facade.get_api("~1.0", "~1.0")) as port:
+                with xmlrpc.client.ServerProxy(f"http://127.0.0.1:{port}/", allow_none=True) as proxy:
+                    nionlib_api = NionLibClasses.API(proxy, None)
+                    with self.assertRaises(xmlrpc.client.Fault):
+                        NionLibPickler.Unpickler.call_threadsafe_method(proxy, nionlib_api, "create_calibration", 1.0, 2.0, "nm")
+
+    def test_graphic_refuses_property_outside_graphics_model(self):
+        with create_memory_profile_context() as profile_context:
+            document_controller = profile_context.create_document_controller_with_application()
+            document_controller.document_model.append_data_item(DataItem.DataItem(numpy.zeros((8, 8))))
+            api = Facade.get_api("~1.0", "~1.0")
+            graphic = api.library.data_items[0].add_rectangle_region(0.3, 0.4, 0.5, 0.6)
+            with self.assertRaises(AttributeError):
+                graphic.get_property("container")
+            with self.assertRaises(AttributeError):
+                graphic.set_property("persistent_object_context", None)
 
 
 if __name__ == '__main__':
