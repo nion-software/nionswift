@@ -323,6 +323,28 @@ def delete_data_file(file_path: pathlib.Path, *, reason: str | None = None) -> N
         Utility.data_files_logger.debug("data file deleted: %s", file_path)
 
 
+def move_data_file(file_path: pathlib.Path, target_file_path: pathlib.Path, *, reason: str) -> None:
+    """Move the data file at file_path to target_file_path, making the target's folder if needed.
+
+    The reason goes into the data files log with the move.
+
+    Raises PermissionError if this process has recorded the path as open, and FileExistsError if the target exists, and
+    then doesn't move the file. Raises OSError if the file system refuses.
+    """
+    if is_data_file_open(file_path):
+        raise PermissionError(errno.EACCES, "Data file is open in this process", str(file_path))
+    if target_file_path.exists():
+        raise FileExistsError(errno.EEXIST, "Target of data file move exists", str(target_file_path))
+    target_file_path.parent.mkdir(parents=True, exist_ok=True)
+    # the check above keeps the rename from replacing a target, which a rename on macOS and Linux does and one on
+    # Windows refuses.
+    os.rename(file_path, target_file_path)
+    # a moved file needs no retry, and a later file may take its path.
+    with _unused_data_file_paths_lock:
+        _unused_data_file_paths.discard(file_path)
+    Utility.data_files_logger.debug("data file moved: %s to %s, reason %s", file_path, target_file_path, reason)
+
+
 # the data files whose delete was refused. delete_unused_data_files tries again to delete them. the lock protects the set.
 _unused_data_file_paths: set[pathlib.Path] = set()
 _unused_data_file_paths_lock = threading.Lock()
