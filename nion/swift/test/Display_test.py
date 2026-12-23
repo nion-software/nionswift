@@ -67,6 +67,29 @@ class TestDisplayClass(unittest.TestCase):
             display_data_channel.display_limits = (None, None)
             self.assertIsNone(display_data_channel.display_limits)
 
+    def test_display_limits_which_are_not_numbers_become_none(self):
+        with TestContext.create_memory_context() as test_context:
+            document_model = test_context.create_document_model()
+            data_item = DataItem.DataItem(numpy.zeros((8, 8), numpy.uint32))
+            document_model.append_data_item(data_item)
+            display_data_channel = document_model.get_display_item_for_data_item(data_item).display_data_channels[0]
+            for display_limits in ((0.25, "high"), "abc", object()):
+                with self.subTest(display_limits=display_limits):
+                    display_data_channel.display_limits = (0.25, 0.75)
+                    display_data_channel.display_limits = display_limits
+                    self.assertIsNone(display_data_channel.display_limits)
+
+    def test_setting_display_limits_from_numpy_values(self):
+        with TestContext.create_memory_context() as test_context:
+            document_model = test_context.create_document_model()
+            data_item = DataItem.DataItem(numpy.zeros((8, 8), numpy.uint32))
+            document_model.append_data_item(data_item)
+            display_data_channel = document_model.get_display_item_for_data_item(data_item).display_data_channels[0]
+            for display_limits, stored_display_limits in ((numpy.array([0.25, 0.75]), (0.25, 0.75)), ((numpy.float32(0.25), None), (0.25, None))):
+                with self.subTest(display_limits=display_limits):
+                    display_data_channel.display_limits = display_limits
+                    self.assertEqual(stored_display_limits, display_data_channel.display_limits)
+
     def test_display_range_with_partial_display_limits_is_complete(self):
         with TestContext.create_memory_context() as test_context:
             document_model = test_context.create_document_model()

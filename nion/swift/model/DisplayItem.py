@@ -1371,21 +1371,20 @@ class DisplayDataChannel(Persistence.PersistentObject):
         return self.__data_item.data_metadata if self.__data_item else None
 
     def __validate_display_limits(self, value: typing.Any) -> DisplayLimitsType:
-        if value is not None:
-            # convert any number to its numpy equivalent using numpy.array() and then convert back to Python using item()
-            value = list(numpy.array(v).item() if v is not None else None for v in value)
-            value = list(int(v) if numpy.issubdtype(type(v), numpy.bool_) else v for v in value)
-            if len(value) == 0:
-                return None
-            elif len(value) == 1:
-                return (value[0], None) if value[0] is not None else None
-            elif value[0] is not None and value[1] is not None:
-                return min(value[0], value[1]), max(value[0], value[1])
-            elif value[0] is None and value[1] is None:
-                return None
-            else:
-                return value[0], value[1]
-        return value
+        # store None or two limits, each a number or None. a value which gives anything else stores no limits.
+        try:
+            low, high = ([numpy.asarray(v).tolist() for v in value] + [None, None])[:2]
+        except (TypeError, ValueError):
+            return None
+        if not all(v is None or isinstance(v, (int, float)) for v in (low, high)):
+            return None
+        # a limit of boolean data is stored as an int.
+        low, high = (int(v) if isinstance(v, bool) else v for v in (low, high))
+        if low is not None and high is not None:
+            return min(low, high), max(low, high)
+        if low is None and high is None:
+            return None
+        return low, high
 
     def __validate_sequence_index(self, value: int) -> int:
         if not self._is_reading:
