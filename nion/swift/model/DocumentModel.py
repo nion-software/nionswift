@@ -1600,10 +1600,19 @@ class DocumentModel(Observable.Observable, ReferenceCounting.ReferenceCounted, D
         return next(iter(display_items)) if len(display_items) == 1 else None
 
     def get_best_display_item_for_data_item(self, data_item: DataItem.DataItem) -> typing.Optional[DisplayItem.DisplayItem]:
+        """Return the display item whose data item is the data item, the first in the project when there are several.
+
+        When no display item's data item is the data item, returns its only display item, or None if it has several.
+        """
         display_items = self.get_display_items_for_data_item(data_item)
-        for display_item in display_items:
-            if display_item.data_item == data_item:
-                return display_item
+        own_display_items = [display_item for display_item in display_items if display_item.data_item == data_item]
+        # the display items of a data item are a set, so the order of the project chooses among several. a display item
+        # which the project doesn't list, as during its removal, comes last.
+        if len(own_display_items) > 1:
+            project_indexes = {display_item: index for index, display_item in enumerate(self.display_items)}
+            own_display_items.sort(key=lambda display_item: project_indexes.get(display_item, len(project_indexes)))
+        if own_display_items:
+            return own_display_items[0]
         return next(iter(display_items)) if len(display_items) == 1 else None
 
     def get_or_create_data_group(self, group_name: str) -> DataGroup.DataGroup:
