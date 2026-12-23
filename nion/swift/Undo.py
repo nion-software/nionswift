@@ -147,6 +147,9 @@ class UndoStack:
         self.__undo_stack: typing.List[UndoableCommand] = list()
         self.__redo_stack: typing.List[UndoableCommand] = list()
 
+        # whether the next pushed command may merge into the last one. end_merge clears it for one push.
+        self.__is_merge_allowed = True
+
     def close(self) -> None:
         self.clear()
 
@@ -207,14 +210,20 @@ class UndoStack:
         undo_command.redo()
         self.__undo_stack.append(undo_command)
 
+    def end_merge(self) -> None:
+        """Keep the next pushed command from merging into the last one."""
+        self.__is_merge_allowed = False
+
     def push(self, undo_command: UndoableCommand, *, invoked_from: Window.ActionOrigin | None = None, invoked_from_id: str | None = None) -> None:
-        """Push the command, which has been performed, merging it into the previous command when it can.
+        """Push the command, which has been performed, merging it into the previous command when it can, unless end_merge was called.
 
         invoked_from and invoked_from_id name where a person made the change, for the command log; both are None for a change made by code.
         """
         assert undo_command
         last_undo_command = self.__undo_stack[-1] if self.__undo_stack else None
-        if last_undo_command and last_undo_command.can_merge(undo_command):
+        is_merge_allowed = self.__is_merge_allowed
+        self.__is_merge_allowed = True
+        if is_merge_allowed and last_undo_command and last_undo_command.can_merge(undo_command):
             undo_command.commit(was_merge=True, invoked_from=invoked_from, invoked_from_id=invoked_from_id)
             last_undo_command.merge(undo_command)
             undo_command.close()

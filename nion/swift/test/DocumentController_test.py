@@ -20,6 +20,7 @@ from nion.swift import DataPanel
 from nion.swift import DocumentController
 from nion.swift import DisplayPanel
 from nion.swift import Facade
+from nion.swift import Inspector
 from nion.swift.model import DataGroup
 from nion.swift.model import DataItem
 from nion.swift.model import DisplayItem
@@ -996,6 +997,27 @@ class TestDocumentControllerClass(unittest.TestCase):
             display_panel.set_display_panel_display_item(display_item)
             self.assertIsNone(document_controller.add_display_data_channel_to_or_create_composite(display_item, image_display_item, display_panel))
             self.assertTrue(all(len(display_item.display_data_channels) == 1 for display_item in document_model.display_items))
+
+    def test_end_undo_merge_separates_next_change(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item = DataItem.DataItem(numpy.zeros((2, 2)))
+            document_model.append_data_item(data_item)
+            display_item = document_model.get_display_item_for_data_item(data_item)
+
+            def change_title(title: str) -> None:
+                command = Inspector.ChangeDisplayItemPropertyCommand(document_model, display_item, "title", title)
+                command.perform()
+                document_controller.push_undo_command(command)
+
+            change_title("first")
+            document_controller.end_undo_merge()
+            change_title("second")
+            # the third change merges into the second, since the end of a merge lasts for one push.
+            change_title("third")
+            document_controller.handle_undo()
+            self.assertEqual("first", display_item.displayed_title)
 
     def test_snapshot_undo_redo_cycle(self):
         with TestContext.create_memory_context() as test_context:
