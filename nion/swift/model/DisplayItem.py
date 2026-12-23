@@ -2265,6 +2265,9 @@ class DisplayItem(Persistence.PersistentObject):
         self.display_changed_event = Event.Event()
         self.display_item_will_close_event = Event.Event()  # used to shut down thumbnail
 
+        # the number of interactive changes in progress. confined to the main thread.
+        self.__interactive_change_count = 0
+
         self.__in_transaction_state = False
         # the date for sorting when the transaction began, or None when not in a transaction.
         self.__transaction_date_for_sorting: datetime.datetime | None = None
@@ -2310,6 +2313,10 @@ class DisplayItem(Persistence.PersistentObject):
         # mouse drags a graphic or during acquisition. fired on any thread while the transaction lock is held, so
         # listeners should only queue work.
         self.transaction_state_changed_event = Event.Event()
+        # fired with True when the first interactive change begins, such as a drag in a display panel, and with False
+        # when the last one ends. a listener which does expensive work for each change, such as saving a file, can wait
+        # for the end. unlike the transaction state, an acquisition doesn't begin an interactive change.
+        self._interactive_change_state_changed_event = Event.Event()
 
         # configure the display info stream and controller.
 
@@ -2652,6 +2659,27 @@ class DisplayItem(Persistence.PersistentObject):
         # exit the write delay state.
         self.__exit_write_delay_state()
         self.transaction_state_changed_event.fire(False)
+
+    @property
+    def _is_in_interactive_change(self) -> bool:
+        """Return whether an interactive change is in progress."""
+        return self.__interactive_change_count > 0
+
+    def _begin_interactive_change(self) -> None:
+        """Begin an interactive change, such as a drag in a display panel.
+
+        Each call must be matched by a call to _end_interactive_change. Interactive changes may overlap, such as drags in two display panels.
+        """
+        self.__interactive_change_count += 1
+        if self.__interactive_change_count == 1:
+            self._interactive_change_state_changed_event.fire(True)
+
+    def _end_interactive_change(self) -> None:
+        """End an interactive change which _begin_interactive_change began."""
+        assert self.__interactive_change_count > 0
+        self.__interactive_change_count -= 1
+        if self.__interactive_change_count == 0:
+            self._interactive_change_state_changed_event.fire(False)
 
     def persistent_object_context_changed(self) -> None:
         # handle case where persistent object context is set on an item that is already under transaction.

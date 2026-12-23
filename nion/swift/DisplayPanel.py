@@ -3287,6 +3287,9 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
     def begin_mouse_tracking(self) -> None:
         assert self.__display_item
         self.__mouse_tracking_transaction = self.__document_controller.document_model.begin_display_item_transaction(self.__display_item)
+        # keep the display item, so that the interactive change ends on the display item where it began.
+        self.__mouse_tracking_display_item = self.__display_item
+        self.__mouse_tracking_display_item._begin_interactive_change()
 
     def create_mime_data(self) -> UserInterface.MimeData:
         return self.ui.create_mime_data()
@@ -3303,6 +3306,8 @@ class DisplayPanel(CanvasItem.LayerCanvasItem):
     def end_mouse_tracking(self, undo_command: typing.Optional[Undo.UndoableCommand]) -> None:
         self.__mouse_tracking_transaction.close()
         self.__mouse_tracking_transaction = typing.cast(typing.Any, None)
+        self.__mouse_tracking_display_item._end_interactive_change()
+        self.__mouse_tracking_display_item = typing.cast(typing.Any, None)
         if undo_command:
             self.__document_controller.push_undo_command(undo_command)
 

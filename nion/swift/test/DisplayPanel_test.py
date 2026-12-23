@@ -467,6 +467,25 @@ class TestDisplayPanelClass(unittest.TestCase):
         self.document_controller.periodic()
         self.assertClosePoint(self.display_item.graphics[0].position, (0.3, 0.4))
 
+    def test_graphic_drag_is_one_interactive_change(self) -> None:
+        # a listener which waits for the end of an interactive change, such as one saving a file, must not see the drag
+        # end before the mouse is released, or see it end more than once.
+        self.document_controller.add_point_graphic()
+        self.display_panel.display_canvas_item.update_canvas_items()
+        self.display_item.graphic_selection.set(0)
+        interactive_change_states = list[bool]()
+        interactive_change_state_changed_listener = self.display_item._interactive_change_state_changed_event.listen(interactive_change_states.append)
+        display_canvas_item = self.display_panel.display_canvas_item
+        display_canvas_item.simulate_press((500, 500))
+        display_canvas_item.simulate_move((400, 450))
+        self.document_controller.periodic()
+        display_canvas_item.simulate_move((300, 400))
+        self.document_controller.periodic()
+        self.assertEqual([True], interactive_change_states)
+        display_canvas_item.simulate_release((300, 400))
+        self.document_controller.periodic()
+        self.assertEqual([True, False], interactive_change_states)
+
     def test_click_on_point_selects_it(self):
         # add point (0.5, 0.5)
         self.document_controller.add_point_graphic()
