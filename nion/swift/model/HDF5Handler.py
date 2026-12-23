@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime
+import errno
 import io
 import json
 import logging
@@ -124,6 +125,8 @@ class HDF5FileEntry:
     Each handler opens its own file, so closing it affects only that handler's data. The file may be opened again after
     it is closed. The count of open files is kept for detecting unclosed files in tests. Each open and close is also
     recorded in StorageHandler, so that delete_data_file refuses to delete a file which this process has open.
+
+    A read-only file, or a file on a read-only volume, opens for reading only, and writing to it raises an exception.
     """
     _open_count = 0
     __open_count_lock = threading.Lock()
@@ -150,7 +153,14 @@ class HDF5FileEntry:
         with self.__lock:
             if not self.__fp:
                 self.__path.parent.mkdir(parents=True, exist_ok=True)
-                self.__fp = h5py.File(self.__path, "a")
+                try:
+                    self.__fp = h5py.File(self.__path, "a")
+                except OSError as e:
+                    # fall back to reading, so that the data item of a read-only file, or of a file on a read-only volume,
+                    # loads. a file which doesn't exist can't be read either, so the error stands.
+                    if e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS) or not self.__path.exists():
+                        raise
+                    self.__fp = h5py.File(self.__path, "r")
                 with HDF5FileEntry.__open_count_lock:
                     HDF5FileEntry._open_count += 1
                 StorageHandler.note_data_file_opened(self.__path)
