@@ -628,6 +628,14 @@ class DocumentController(Window.Window):
     def last_undo_command(self) -> typing.Optional[Undo.UndoableCommand]:
         return self.__undo_stack.last_command
 
+    def end_undo_merge(self) -> None:
+        """Keep the next undo command from merging into the last one, so that it is a separate undo step.
+
+        Call it before pushing a change which needs its own undo step, such as a change from a script, so that undo
+        doesn't also reverse an earlier change to the same property.
+        """
+        self.__undo_stack.end_merge()
+
     def push_undo_command(self, undo_command: Undo.UndoableCommand, *, invoked_from: Window.ActionOrigin | None = None, invoked_from_id: str | None = None) -> None:
         """Push the command, which has been performed, onto the undo stack; or clear the undo stack if the command is None.
 
