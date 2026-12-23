@@ -78,6 +78,19 @@ class TestDocumentModelClass(unittest.TestCase):
             thread.join(1.0)
         self.assertEqual(set(), {thread for thread in new_threads if thread.is_alive()})
 
+    def test_best_display_item_is_first_of_its_copies(self):
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            for _ in range(8):
+                document_model.append_data_item(DataItem.DataItem(numpy.zeros((2, 2))))
+            original_display_items = list(document_model.display_items)
+            for display_item in original_display_items:
+                document_controller.processing_display_copy(display_item)
+            # with eight data items, a choice by chance would almost surely pick a copy for one of them.
+            best_display_items = [document_model.get_best_display_item_for_data_item(display_item.data_item) for display_item in original_display_items]
+            self.assertEqual(original_display_items, best_display_items)
+
     def test_removing_data_item_should_remove_from_groups_too(self):
         with TestContext.create_memory_context() as test_context:
             document_model = test_context.create_document_model()
