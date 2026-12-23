@@ -6338,6 +6338,19 @@ class TestStorageClass(unittest.TestCase):
                 properties = json.load(fp)
                 self.assertEqual(["new_name Data"], properties["project_data_folders"])
 
+    def test_rename_keeps_newer_project(self) -> None:
+        with create_temp_profile_context() as profile_context:
+            Cache.db_make_directory_if_needed(str(profile_context.projects_dir))
+            pathlib.Path.mkdir(profile_context.projects_dir / "ExistingProject Data")
+            project_path = profile_context.projects_dir / pathlib.Path("ExistingProject").with_suffix(".nsproj")
+            project_data_json = json.dumps({"version": FileStorageSystem.PROJECT_VERSION + 1, "uuid": str(uuid.uuid4()), "project_data_folders": ["ExistingProject Data"]})
+            project_path.write_text(project_data_json, "utf-8")
+            storage_system = FileStorageSystem.make_index_project_storage_system(project_path)
+            result = storage_system.rename_project("new_name")
+            self.assertFalse(result.success)
+            self.assertEqual(project_data_json, project_path.read_text("utf-8"))
+            self.assertTrue((profile_context.projects_dir / "ExistingProject Data").is_dir())
+
     def test_file_project_storage_system_fails_rename_if_existing(self) -> None:
         """Test that the FileProjectStorageSystem rename_project does not rename the project file if the target name is already a file."""
         with create_temp_profile_context() as profile_context:
