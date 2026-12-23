@@ -1525,8 +1525,12 @@ class FileProjectStorageSystem(ProjectStorageSystem):
         The project file and data folder (if the data folder exists) are attempted to be renamed.
         If the data folder did exist but failed be renamed then this will attempt to undo the renaming of the project file and return an error message.
         If undoing the renaming of the project file fails then the project file's name will have changed, but there will still be an error message.
+        A project whose version is newer, as is_newer_project_version decides, isn't renamed, and an error message is returned.
         """
         self.load_properties()
+        # the rename rewrites the index file in the format of this release.
+        if is_newer_project_version(self.storage_version):
+            return ProjectNameResult([_("Unable to rename the project, since a newer version of Nion Swift saved it.")], self.__project_path)
         self.normalize_project_data_path()
         # normalize_project_data_path can set the data path to a non-existent directory instead of None, so if it doesn't exist we set it to None
         old_data_path = self.__project_data_path
