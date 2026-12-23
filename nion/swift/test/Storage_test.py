@@ -373,6 +373,18 @@ class TestStorageClass(unittest.TestCase):
                 self.assertEqual(display_data_channel.slice_center, 5)
                 self.assertEqual(display_data_channel.slice_width, 3)
 
+    def test_reload_display_limits_which_are_not_numbers(self):
+        with create_memory_profile_context() as profile_context:
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                document_model.append_data_item(DataItem.DataItem(numpy.zeros((4, 4))))
+            # an earlier version stored the first two characters of a string, such as "abc", as the limits.
+            profile_context.project_properties["display_items"][0]["display_data_channels"][0]["display_limits"] = ["a", "b"]
+            document_model = profile_context.create_document_model(auto_close=False)
+            with document_model.ref():
+                display_item = document_model.get_display_item_for_data_item(document_model.data_items[0])
+                self.assertIsNone(display_item.display_data_channels[0].display_limits)
+
     def test_reload_data_item_validates_display_slice_and_has_valid_data_and_stats(self):
         with create_memory_profile_context() as profile_context:
             document_model = profile_context.create_document_model(auto_close=False)
