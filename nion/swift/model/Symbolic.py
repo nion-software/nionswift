@@ -1411,7 +1411,7 @@ class DataSource:
                 x=datum_calibrations[1].convert_from_calibrated_value(0.0))
         else:
             raise NotImplementedError("Filtering not implemented for data with more than two dimensions.")
-        mask = None
+        mask: DataAndMetadata._ImageDataType | None = None
         for mask_item in self.__mask_items:
             if mask is None:
                 mask = numpy.zeros(shape)
