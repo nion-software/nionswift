@@ -3353,7 +3353,7 @@ class LatticeGraphicRenderer(GraphicRenderer):
         return Geometry.FloatPoint(y=p1.y, x=p1.x)
 
 def create_mask_data(graphics: typing.Sequence[Graphic], shape: DataAndMetadata.ShapeType, calibrated_origin: Geometry.FloatPoint) -> DataAndMetadata._ImageDataType:
-    mask = None
+    mask: DataAndMetadata._ImageDataType | None = None
     for graphic in graphics:
         if graphic.has_attribute(GraphicAttributeEnum.TWO_DIMENSIONAL):
             if graphic.used_role in ("mask", "fourier_mask"):
@@ -3486,10 +3486,12 @@ class WedgeMaskItem(MaskItem):
         # 4) the negative half-plane rotated by the end angle + pi
         # 3+4) give the wedge between the start and end angle in the negative direction.
 
-        return (numpy.where(y * s_sign <= numpy.tan(-s) * x * s_sign, 1, 0) &
-                numpy.where(y * e_sign <= numpy.tan(-e) * x * e_sign, 0, 1)) | (
-                    numpy.where(-y * s_sign <= numpy.tan(-s) * -x * s_sign, 1, 0) &
-                    numpy.where(-y * e_sign <= numpy.tan(-e) * -x * e_sign, 0, 1))
+        # numpy types numpy.where with scalar choices as possibly Any, so give the mask its type here.
+        mask: DataAndMetadata._ImageDataType = (numpy.where(y * s_sign <= numpy.tan(-s) * x * s_sign, 1, 0) &
+                                                numpy.where(y * e_sign <= numpy.tan(-e) * x * e_sign, 0, 1)) | (
+                                                   numpy.where(-y * s_sign <= numpy.tan(-s) * -x * s_sign, 1, 0) &
+                                                   numpy.where(-y * e_sign <= numpy.tan(-e) * -x * e_sign, 0, 1))
+        return mask
 
 
 class RingMaskItem(MaskItem):

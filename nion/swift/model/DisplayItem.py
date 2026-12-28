@@ -370,7 +370,7 @@ def adjustment_factory(adjustment_d: Persistence.PersistentDictType) -> typing.O
             def transform(self, data: _ImageDataType, display_limits: typing.Tuple[float, float]) -> _ImageDataType:
                 range = display_limits[1] - display_limits[0]
                 c = 1.0 / (numpy.log2(1 + range))
-                return c * numpy.log2(1 + range * numpy.clip(data, 0.0, 1.0), dtype=numpy.float32)  # type: ignore
+                return c * numpy.log2(1 + range * numpy.clip(data, 0.0, 1.0), dtype=numpy.float32)
 
         return AdjustLog()
     elif adjustment_d.get("type", None) == "equalized":
