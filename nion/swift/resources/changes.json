@@ -457,7 +457,7 @@
         "issues": [
           "https://github.com/nion-software/nionswift/issues/1463"
         ],
-        "summary": "Add ability to rename data group by hitting return or double clicking on list item."
+        "summary": "Add ability to rename data group by hitting return or double-clicking on list item."
       },
       {
         "issues": [
@@ -505,7 +505,7 @@
         "issues": [
           "https://github.com/nion-software/nionswift/issues/1370"
         ],
-        "summary": "Improve context menu on line plots to be able to reveal line plot 'component' display items."
+        "summary": "Improve context menu for line plots to be able to reveal line plot 'component' display items."
       },
       {
         "summary": "Improve performance of data and display panel list and grid browsers."
@@ -525,15 +525,28 @@
       },
       {
         "issues": [
-          "https://github.com/nion-software/nionswift/issues/1384"
+          "https://github.com/nion-software/nionswift/issues/1384",
+          "https://github.com/nion-software/nionswift/issues/205"
         ],
         "summary": "Improve internal handling of data item storage when size increases beyond 16MB."
+      },
+      {
+        "summary": "Increase line thickness on secondary line plots."
+      },
+      {
+        "summary": "Update lattice mask to take size and rotation, similar to spot mask."
       },
       {
         "summary": "Fix issues with line plot drawing at first and last pixel."
       },
       {
         "summary": "Fix issues with open dialogs preventing application closing."
+      },
+      {
+        "issues": [
+          "https://github.com/nion-software/nionswift/issues/1409"
+        ],
+        "summary": "Fix issue with notification dialog with many notifications."
       },
       {
         "summary": "Fix issues with window returning to same location when application last exited."
