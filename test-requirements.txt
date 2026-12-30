@@ -3,9 +3,9 @@
 # Use it like this:
 #   pip install -r test-requirements.txt
 
-git+https://github.com/nion-software/nionutils.git#egg=nionutils
-git+https://github.com/nion-software/nionui.git#egg=nionui
-git+https://github.com/nion-software/niondata.git#egg=niondata
+git+https://github.com/nion-software/nionutils.git@4.14.3#egg=nionutils
+git+https://github.com/nion-software/nionui.git@11.1.0#egg=nionui
+git+https://github.com/nion-software/niondata.git@15.10.0#egg=niondata
 
 scipy
 numpy
