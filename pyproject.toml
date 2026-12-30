@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nionswift"
-version = "16.18.1"
+version = "16.18.2"
 authors = [
     { name = "Nion Software", email = "swift@nion.com" }
 ]

@@ -1,5 +1,28 @@
 [
   {
+    "version": "16.18.2",
+    "notes": [
+      {
+        "summary": "Fix time zone detection on Windows in British Columbia and Alberta.",
+        "date": "2026-09-24",
+        "repository": "nionswift",
+        "issues": [
+          "https://github.com/nion-software/nionswift/issues/1971"
+        ]
+      },
+      {
+        "summary": "Bring the Facade scripting API up to date.",
+        "date": "2026-12-22",
+        "repository": "nionswift"
+      },
+      {
+        "summary": "Make nionlib scripting an option in the Features preferences, off by default; restart after enabling it.",
+        "date": "2026-12-22",
+        "repository": "nionswift"
+      }
+    ]
+  },
+  {
     "version": "16.18.1-20260711",
     "notes": [
       {
