@@ -12,6 +12,12 @@ them for evaluation and feedback. If you encounter an issue or have feedback abo
 please contact us or `file issues
 <https://github.com/nion-software/nionswift/issues>`_.
 
+Version 16.18.2 (2026-12-30)
+----------------------------
+* Fix time zone detection on Windows in British Columbia and Alberta. (`#1971 <https://github.com/nion-software/nionswift/issues/1971>`_)
+* Bring the Facade scripting API up to date.
+* Make nionlib scripting an option in the Features preferences, off by default; restart after enabling it.
+
 Version 16.18.1 (2026-07-11)
 ----------------------------
 * Improve display of intervals with 'measurement' role (always display width). [nion-software/nionswift#1717](https://github.com/nion-software/nionswift/issues/1717)
