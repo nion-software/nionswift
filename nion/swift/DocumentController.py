@@ -96,6 +96,19 @@ def is_graphic_valid_crop_for_data_item(data_item: typing.Optional[DataItem.Data
     return False
 
 
+def _get_data_items_of_display_items(display_items: typing.Sequence[DisplayItem.DisplayItem]) -> typing.Sequence[DataItem.DataItem]:
+    """Return the data items which the display items show, each once, in the order of the display items."""
+    data_items = list[DataItem.DataItem]()
+    # check each data item against a set, since checks against the list would take time which grows with the square of the number of data items.
+    found_data_items = set[DataItem.DataItem]()
+    for display_item in display_items:
+        for data_item in display_item.data_items:
+            if data_item not in found_data_items:
+                found_data_items.add(data_item)
+                data_items.append(data_item)
+    return data_items
+
+
 @dataclasses.dataclass
 class CollectionInfo:
     title: str
@@ -800,12 +813,7 @@ class DocumentController(Window.Window):
 
     @property
     def selected_data_items(self) -> typing.Sequence[DataItem.DataItem]:
-        selected_data_items = list()
-        for display_item in self.selected_display_items:
-            for data_item in display_item.data_items:
-                if not data_item in selected_data_items:
-                    selected_data_items.append(data_item)
-        return selected_data_items
+        return _get_data_items_of_display_items(self.selected_display_items)
 
     # when the focused display panel or focused data panel changes or when the selection in
     # one of those items changes, this is called to figure out the new selected display items
@@ -2902,11 +2910,7 @@ class DocumentController(Window.Window):
         display_items = self.selected_display_items
         crop_graphic = self._get_crop_graphic(display_item)
         data_item = display_item.data_item if display_item else None
-        data_items = list()
-        for display_item_1 in display_items:
-            for data_item_1 in display_item_1.data_items:
-                if not data_item_1 in data_items:
-                    data_items.append(data_item_1)
+        data_items = _get_data_items_of_display_items(display_items)
         selected_graphics = display_item.selected_graphics if display_item else list()
         return DocumentController.ActionContext(typing.cast("Application.Application", self.app), self, focus_widget,
                                                 display_panel, display_panels, selected_display_panel, model,
@@ -2963,11 +2967,7 @@ class DocumentController(Window.Window):
                     used_display_items.append(display_item_1)
         crop_graphic = self._get_crop_graphic(used_display_item)
         used_data_item = used_display_item.data_item if used_display_item else None
-        used_data_items = list()
-        for display_item_1 in used_display_items:
-            for data_item_1 in display_item_1.data_items:
-                if not data_item_1 in used_data_items:
-                    used_data_items.append(data_item_1)
+        used_data_items = _get_data_items_of_display_items(used_display_items)
         selected_graphics = graphics if graphics is not None else (used_display_item.selected_graphics if used_display_item else list())
         selected_display_panel = selected_display_panel or (display_panel if len(used_display_panels) == 1 else None)
         return DocumentController.ActionContext(typing.cast("Application.Application", self.app), self, focus_widget,
