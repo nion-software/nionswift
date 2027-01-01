@@ -2,9 +2,11 @@
 #
 # Each round presses on, asks for the tool tip of, and drags a file over the display item at each of 20 places spread
 # evenly through the grid, as a person does by clicking, hovering and dragging in the data panel. Each event finds the
-# display item under the pointer, and a drag also moves the drop highlight to it. The time covers the grid's handling of
-# the event, but not drawing, since the test user interface draws nothing. The release which follows each press selects
-# the display item and is not timed.
+# display item under the pointer, and a drag also moves the drop highlight to it. At 4 of the places, the round then
+# selects every display item, starts a drag from the display item and opens its context menu, as a person does after
+# Select All; both gather the selected display items. The time covers the grid's and the data panel's handling of the
+# event, but not drawing, since the test user interface draws nothing. The release which follows each press selects the
+# display item and is not timed.
 #
 # The standard case is 20000 display items, with 10 rounds:
 #     python data_panel_pointer.py
@@ -34,13 +36,17 @@ from nion.utils import Geometry
 NAME = "data_panel_pointer"
 
 # the revision of the measured work.
-REVISION = 1
+REVISION = 2
 
 # the packages whose versions the report lists.
 PACKAGES = ("nionswift", "nionui", "niondata", "nionutils")
 
 # the number of places in the grid at which each round measures each event.
 PLACE_COUNT = 20
+
+# the number of those places at which each round also starts a drag and opens a context menu with every display item
+# selected.
+SELECTION_PLACE_COUNT = 4
 
 # the size of the data panel's grid browser, which shows four columns of display items.
 GRID_BROWSER_SIZE = Geometry.IntSize(width=344, height=600)
@@ -144,7 +150,7 @@ def parse_arguments() -> tuple[argparse.ArgumentParser, argparse.Namespace]:
     """Return the parser and the options from the command line."""
     parser = argparse.ArgumentParser(description="Time the data panel's grid finding the display item under the pointer with many display items.")
     add_common_arguments(parser)
-    parser.add_argument("--rounds", type=positive_int, default=10, help="the rounds timed, each pressing, asking for a tool tip and dragging at each place")
+    parser.add_argument("--rounds", type=positive_int, default=10, help="the rounds timed, each pressing, asking for a tool tip and dragging at each place, and starting a drag and opening a context menu at some places")
     parser.add_argument("--warm-up-rounds", type=int, default=1, help="the rounds made before timing")
     parser.add_argument("--display-items", type=positive_int, default=20000, help="the display items in the grid")
     return parser, parser.parse_args()
@@ -195,10 +201,15 @@ class DataPanelPointer:
     def get_changes(self) -> typing.Sequence[tuple[str, typing.Callable[[], None], typing.Callable[[], None]]]:
         """Return the name of each event at each place, with a function which makes it and one which finishes it."""
         changes = list[tuple[str, typing.Callable[[], None], typing.Callable[[], None]]]()
-        for item_index, point in self.__places:
+        for place_index, (item_index, point) in enumerate(self.__places):
             changes.append(("press", self.__make_press(point), self.__make_press_finish(item_index, point)))
             changes.append(("tool_tip", self.__make_tool_tip(point), lambda: None))
-            changes.append(("drag", self.__make_drag(point), self.__make_drag_finish(item_index)))
+            if place_index % (PLACE_COUNT // SELECTION_PLACE_COUNT) == 0:
+                changes.append(("drag", self.__make_drag(point), self.__make_drag_finish_and_select_all(item_index, point)))
+                changes.append(("drag_start", self.__make_drag_start(point), self.__make_drag_start_finish(point)))
+                changes.append(("context_menu", self.__make_context_menu(item_index), lambda: None))
+            else:
+                changes.append(("drag", self.__make_drag(point), self.__make_drag_finish(item_index)))
         return changes
 
     def __make_press(self, point: Geometry.IntPoint) -> typing.Callable[[], None]:
@@ -230,6 +241,36 @@ class DataPanelPointer:
             assert drop_index == item_index, f"the drag marked {drop_index} instead of {item_index}"
         return finish_drag
 
+    def __make_drag_finish_and_select_all(self, item_index: int, point: Geometry.IntPoint) -> typing.Callable[[], None]:
+        finish_drag = self.__make_drag_finish(item_index)
+
+        def finish_drag_and_select_all() -> None:
+            # the drag start which follows begins with every display item selected and the mouse pressed at point.
+            finish_drag()
+            assert self.__grid_canvas_item.handle_select_all(), "the data panel's grid does not select every display item"
+            self.__grid_canvas_item.mouse_pressed(point.x, point.y, self.__modifiers)
+        return finish_drag_and_select_all
+
+    def __make_drag_start(self, point: Geometry.IntPoint) -> typing.Callable[[], None]:
+        def drag_start() -> None:
+            # a move of more than 8px from the press starts a drag.
+            self.__grid_canvas_item.mouse_position_changed(point.x + 20, point.y, self.__modifiers)
+        return drag_start
+
+    def __make_drag_start_finish(self, point: Geometry.IntPoint) -> typing.Callable[[], None]:
+        def finish_drag_start() -> None:
+            # after a drag starts, the grid ignores the release, so every display item stays selected.
+            self.__grid_canvas_item.mouse_released(point.x + 20, point.y, self.__modifiers)
+            selected_count = len(self.__grid_canvas_item._selection.indexes)
+            assert selected_count == self.__arguments.display_items, f"the drag at {point} did not start, and the release selected {selected_count} items"
+        return finish_drag_start
+
+    def __make_context_menu(self, item_index: int) -> typing.Callable[[], None]:
+        def context_menu() -> None:
+            grid_flow_item_canvas_item = self.__grid_canvas_item._grid_flow_item_canvas_items[item_index]
+            assert grid_flow_item_canvas_item.context_menu_event(5, 5, 0, 0), f"no context menu for the item at {item_index}"
+        return context_menu
+
     def teardown(self) -> None:
         self.__grid_canvas_item.drag_leave()
         self.__exit_stack.close()
@@ -246,9 +287,9 @@ def main() -> None:
     finally:
         data_panel_pointer.teardown()
     measurements = list[tuple[str, typing.Sequence[float]]]()
-    for measurement_name in ("press", "tool_tip", "drag"):
+    for measurement_name in ("press", "tool_tip", "drag", "drag_start", "context_menu"):
         measurements.append((measurement_name, [time_s for (name, _, _), times in zip(changes, change_times) if name == measurement_name for time_s in times]))
-    print_report(parser, arguments, measurements, {"column_count": data_panel_pointer.column_count, "place_count": PLACE_COUNT})
+    print_report(parser, arguments, measurements, {"column_count": data_panel_pointer.column_count, "place_count": PLACE_COUNT, "selection_place_count": SELECTION_PLACE_COUNT})
 
 
 if __name__ == "__main__":
