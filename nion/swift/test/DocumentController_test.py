@@ -1242,6 +1242,40 @@ class TestDocumentControllerClass(unittest.TestCase):
             self.assertEqual(2, len(document_controller._get_n_data_sources(2)))
             self.assertEqual(3, len(document_controller._get_n_data_sources(3)))
 
+    def test_selection_lists_each_data_item_once(self) -> None:
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item_a = DataItem.DataItem(numpy.zeros((8,)))
+            data_item_b = DataItem.DataItem(numpy.zeros((8,)))
+            document_model.append_data_item(data_item_a)
+            document_model.append_data_item(data_item_b)
+            display_item_a = document_model.get_display_item_for_data_item(data_item_a)
+            display_item_b = document_model.get_display_item_for_data_item(data_item_b)
+            assert display_item_a and display_item_b
+            # the line plot of the first data item also shows the second, which has a line plot of its own.
+            display_item_a.append_display_data_channel_for_data_item(data_item_b)
+            document_controller.select_display_items_in_data_panel([display_item_a, display_item_b])
+            document_controller.data_panel_focused()
+            self.assertEqual([data_item_a, data_item_b], list(document_controller.selected_data_items))
+            self.assertEqual([data_item_a, data_item_b], list(document_controller._get_action_context().data_items))
+
+    def test_action_context_for_display_items_lists_each_data_item_once(self) -> None:
+        with TestContext.create_memory_context() as test_context:
+            document_controller = test_context.create_document_controller()
+            document_model = document_controller.document_model
+            data_item_a = DataItem.DataItem(numpy.zeros((8,)))
+            data_item_b = DataItem.DataItem(numpy.zeros((8,)))
+            document_model.append_data_item(data_item_a)
+            document_model.append_data_item(data_item_b)
+            display_item_a = document_model.get_display_item_for_data_item(data_item_a)
+            display_item_b = document_model.get_display_item_for_data_item(data_item_b)
+            assert display_item_a and display_item_b
+            # the line plot of the first data item also shows the second, which has a line plot of its own.
+            display_item_a.append_display_data_channel_for_data_item(data_item_b)
+            action_context = document_controller.get_action_context_for_display_items([display_item_a, display_item_b], None)
+            self.assertEqual([data_item_a, data_item_b], list(action_context.data_items))
+
     def test_composite_of_two_computed_data_items_has_sensible_composite_title(self):
         with TestContext.create_memory_context() as test_context:
             document_controller = test_context.create_document_controller()
